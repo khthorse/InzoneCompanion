@@ -94,10 +94,7 @@
                     </DockPanel>
                     <Slider x:Name="HeadphoneVolumeSlider" Minimum="0" Maximum="30" Value="15"
                             IsEnabled="False" ValueChanged="HeadphoneVolumeSlider_ValueChanged"/>
-                    <CheckBox x:Name="HeadphoneMuteCheckBox" Content="Headset muted"
-                              IsEnabled="False" Margin="0,8,0,8"
-                              Checked="HeadphoneMuteCheckBox_Changed"
-                              Unchecked="HeadphoneMuteCheckBox_Changed"/>
+
                     <Separator Margin="0,18,0,18" Background="#343B46"/>
                     <TextBlock Text="Game / Chat balance" FontSize="19" FontWeight="SemiBold"/>
                     <DockPanel Margin="0,8,0,2">
