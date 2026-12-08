@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly Forms.ContextMenuStrip _trayMenu;
     private Drawing.Icon? _currentTrayIcon;
     private byte? _lastBatteryPercentage;
+    private byte? _actualBatteryPercentage;
     private int _lastWarningLevel;
     private bool _allowExit;
     private bool _isTrayPreview;
@@ -44,7 +45,8 @@ public partial class MainWindow : Window
         previewMenu.DropDownItems.Add("Return to live battery", null, (_, _) =>
         {
             _isTrayPreview = false;
-            UpdateTrayIcon(_lastBatteryPercentage);
+            _lastBatteryPercentage = _actualBatteryPercentage;
+            UpdateTrayIcon(_actualBatteryPercentage);
         });
         _trayMenu.Items.Add(previewMenu);
         _trayMenu.Items.Add(new Forms.ToolStripSeparator());
@@ -228,6 +230,8 @@ public partial class MainWindow : Window
     {
         _isTrayPreview = isPreview;
         _lastBatteryPercentage = percentage;
+        if (!isPreview)
+            _actualBatteryPercentage = percentage;
         UpdateTrayIcon(percentage);
 
         if (percentage is null)
@@ -302,8 +306,8 @@ public partial class MainWindow : Window
 
             // Headband and padded earcups, drawn for legibility at small tray sizes.
             graphics.DrawArc(headsetPen, 5, 2, 22, 25, 185, 170);
-            graphics.FillRoundedRectangle(earcupBrush, 3, 15, 7, 12, 2);
-            graphics.FillRoundedRectangle(earcupBrush, 22, 15, 7, 12, 2);
+            graphics.FillRectangle(earcupBrush, 3, 15, 7, 12);
+            graphics.FillRectangle(earcupBrush, 22, 15, 7, 12);
 
             // Battery state dot: green, amber, red, or gray when unknown.
             graphics.FillEllipse(statusBrush, 19, 20, 11, 11);
