@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private byte? _lastBatteryPercentage;
     private int _lastWarningLevel;
     private bool _allowExit;
+    private bool _isTrayPreview;
 
     public MainWindow()
     {
@@ -33,6 +34,19 @@ public partial class MainWindow : Window
 
         _trayMenu = new Forms.ContextMenuStrip();
         _trayMenu.Items.Add("Open INZONE Companion", null, (_, _) => ShowMainWindow());
+        var previewMenu = new Forms.ToolStripMenuItem("Preview tray battery");
+        previewMenu.DropDownItems.Add("100% — full", null, (_, _) => SetBatteryState(100, true));
+        previewMenu.DropDownItems.Add("75% — normal", null, (_, _) => SetBatteryState(75, true));
+        previewMenu.DropDownItems.Add("20% — low battery", null, (_, _) => SetBatteryState(20, true));
+        previewMenu.DropDownItems.Add("10% — critical", null, (_, _) => SetBatteryState(10, true));
+        previewMenu.DropDownItems.Add("Unknown", null, (_, _) => SetBatteryState(null, true));
+        previewMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+        previewMenu.DropDownItems.Add("Return to live battery", null, (_, _) =>
+        {
+            _isTrayPreview = false;
+            UpdateTrayIcon(_lastBatteryPercentage);
+        });
+        _trayMenu.Items.Add(previewMenu);
         _trayMenu.Items.Add(new Forms.ToolStripSeparator());
         _trayMenu.Items.Add("Exit", null, (_, _) => ExitApplication());
 
@@ -210,8 +224,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SetBatteryState(byte? percentage)
+    private void SetBatteryState(byte? percentage, bool isPreview = false)
     {
+        _isTrayPreview = isPreview;
         _lastBatteryPercentage = percentage;
         UpdateTrayIcon(percentage);
 
@@ -254,7 +269,9 @@ public partial class MainWindow : Window
         var state = percentage is null
             ? "battery unknown"
             : $"{percentage.Value}% battery";
-        _trayIcon.Text = $"INZONE Companion — {state}";
+        _trayIcon.Text = _isTrayPreview
+            ? $"INZONE Companion — PREVIEW: {state}"
+            : $"INZONE Companion — {state}";
     }
 
     private static Drawing.Icon CreateBatteryIcon(byte? percentage)
@@ -264,8 +281,9 @@ public partial class MainWindow : Window
         {
             graphics.Clear(Drawing.Color.Transparent);
             graphics.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            graphics.PixelOffsetMode = Drawing.Drawing2D.PixelOffsetMode.HighQuality;
 
-            var fillColor = percentage is null
+            var statusColor = percentage is null
                 ? Drawing.Color.Gray
                 : percentage <= 10
                     ? Drawing.Color.FromArgb(235, 65, 65)
@@ -273,19 +291,23 @@ public partial class MainWindow : Window
                         ? Drawing.Color.FromArgb(245, 185, 55)
                         : Drawing.Color.FromArgb(125, 205, 75);
 
-            using var outline = new Drawing.Pen(Drawing.Color.White, 2);
-            using var fill = new Drawing.SolidBrush(fillColor);
-            using var empty = new Drawing.SolidBrush(Drawing.Color.FromArgb(65, 255, 255, 255));
-
-            graphics.FillRectangle(empty, 4, 8, 23, 16);
-            if (percentage is byte value && value <= 100 && value > 0)
+            using var headsetPen = new Drawing.Pen(Drawing.Color.White, 3.2f)
             {
-                var fillWidth = Math.Max(1, (int)Math.Round(19 * value / 100.0));
-                graphics.FillRectangle(fill, 6, 10, fillWidth, 12);
-            }
+                StartCap = Drawing.Drawing2D.LineCap.Round,
+                EndCap = Drawing.Drawing2D.LineCap.Round
+            };
+            using var earcupBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(225, 235, 242));
+            using var statusBrush = new Drawing.SolidBrush(statusColor);
+            using var statusOutline = new Drawing.Pen(Drawing.Color.FromArgb(30, 34, 40), 1.5f);
 
-            graphics.DrawRectangle(outline, 4, 8, 23, 16);
-            graphics.FillRectangle(outline.Brush, 27, 13, 3, 6);
+            // Headband and padded earcups, drawn for legibility at small tray sizes.
+            graphics.DrawArc(headsetPen, 5, 2, 22, 25, 185, 170);
+            graphics.FillRoundedRectangle(earcupBrush, 3, 15, 7, 12, 2);
+            graphics.FillRoundedRectangle(earcupBrush, 22, 15, 7, 12, 2);
+
+            // Battery state dot: green, amber, red, or gray when unknown.
+            graphics.FillEllipse(statusBrush, 19, 20, 11, 11);
+            graphics.DrawEllipse(statusOutline, 19, 20, 11, 11);
         }
 
         var handle = bitmap.GetHicon();
