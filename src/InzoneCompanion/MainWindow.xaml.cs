@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Ports;
 using Microsoft.Win32;
@@ -13,6 +14,10 @@ namespace InzoneCompanion;
 public partial class MainWindow : Window
 {
     private SerialPort? _serialPort;
+    private readonly ConcurrentQueue<byte[]> _controlEvents = new();
+    private readonly AutoResetEvent _controlEventAvailable = new(false);
+    private Thread? _controlReaderThread;
+    private volatile bool _controlReaderRunning;
     private ushort _transactionId;
     private readonly DispatcherTimer _batteryRefreshTimer;
     private readonly DispatcherTimer _settingsWriteTimer;
@@ -152,6 +157,7 @@ public partial class MainWindow : Window
             };
 
             _serialPort.Open();
+            StartControlReader(_serialPort);
             ConnectButton.Content = "Disconnect";
             ConnectionStatus.Text = $"Serial link open ({portName})";
             ConnectionDetail.Text = "Connected. Requesting headset battery…";
@@ -392,38 +398,34 @@ public partial class MainWindow : Window
         return (payload[0], payload[1], payload[3] == 1);
     }
 
-    private static byte[] ExchangeControlPacket(
+    private byte[] ExchangeControlPacket(
         SerialPort port, byte eventId, byte commandType, byte[] parameters, byte expectedReplyType)
     {
         var transactionId = (ushort)Random.Shared.Next(1, ushort.MaxValue);
         var command = new byte[12 + parameters.Length];
-        command[0] = 0x01;
-        command[1] = 0x00;
-        command[2] = 0xFC;
+        command[0] = 0x01; command[1] = 0x00; command[2] = 0xFC;
         command[3] = (byte)(8 + parameters.Length);
-        command[4] = 0x96;
-        command[5] = 0xC3;
-        command[6] = 0x41;
-        command[7] = eventId;
-        command[8] = commandType;
-        command[9] = (byte)(transactionId & 0xFF);
-        command[10] = (byte)(transactionId >> 8);
+        command[4] = 0x96; command[5] = 0xC3; command[6] = 0x41;
+        command[7] = eventId; command[8] = commandType;
+        command[9] = (byte)transactionId; command[10] = (byte)(transactionId >> 8);
         Buffer.BlockCopy(parameters, 0, command, 11, parameters.Length);
         command[^1] = (byte)(command.Skip(4).Take(command.Length - 5).Sum(value => value) & 0xFF);
-
-        port.DiscardInBuffer();
         port.Write(command, 0, command.Length);
 
-        for (var attempt = 0; attempt < 20; attempt++)
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline)
         {
-            var packet = ReadNextControlEvent(port);
-            if (packet.Length >= 12 &&
-                packet[3] == 0x00 && packet[4] == 0x96 && packet[5] == 0xC3 &&
-                packet[6] == 0x14 && packet[7] == eventId && packet[8] == expectedReplyType &&
-                packet[9] == (byte)(transactionId & 0xFF) && packet[10] == (byte)(transactionId >> 8))
-                return packet[11..^1];
+            while (_controlEvents.TryDequeue(out var packet))
+            {
+                if (packet.Length >= 12 && packet[3] == 0x00 &&
+                    packet[4] == 0x96 && packet[5] == 0xC3 && packet[6] == 0x14 &&
+                    packet[7] == eventId && packet[8] == expectedReplyType &&
+                    packet[9] == (byte)transactionId && packet[10] == (byte)(transactionId >> 8))
+                    return packet[11..^1];
+            }
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining > TimeSpan.Zero) _controlEventAvailable.WaitOne(remaining);
         }
-
         throw new TimeoutException("No matching confirmation arrived from the headset.");
     }
 
@@ -932,112 +934,80 @@ public partial class MainWindow : Window
 
     private byte? ReadBatteryPercentage(SerialPort port)
     {
-        var transactionId = unchecked(++_transactionId);
-        var command = new byte[]
+        var payload = ExchangeControlPacket(port, 0x04, 0x01, Array.Empty<byte>(), 0x10);
+        if (payload.Length != 2)
+            throw new InvalidDataException("The headset returned an invalid battery response.");
+        return payload[1] <= 100 ? payload[1] : null;
+    }
+
+    private void StartControlReader(SerialPort port)
+    {
+        _controlReaderRunning = true;
+        _controlReaderThread = new Thread(() => ControlReaderLoop(port))
         {
-            0x01, 0x00, 0xFC, 0x08,
-            0x96, 0xC3, 0x41, 0x04, 0x01,
-            (byte)(transactionId & 0xFF),
-            (byte)(transactionId >> 8),
-            0x00
+            IsBackground = true,
+            Name = "INZONE headset event reader"
         };
-
-        command[^1] = (byte)(command.Skip(4).Take(command.Length - 5).Sum(value => value) & 0xFF);
-        port.DiscardInBuffer();
-        port.Write(command, 0, command.Length);
-
-        // Ignore unrelated events/notifications and accept only our matching battery GET reply.
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            var prefix = new byte[3];
-            ReadExactly(port, prefix, 0, prefix.Length);
-
-            var eventLength = prefix[2];
-            if (prefix[0] != 0x04 || prefix[1] != 0xFF || eventLength < 9 || eventLength > 61)
-            {
-                throw new InvalidDataException("The dongle returned an unexpected packet header. No battery value was displayed.");
-            }
-
-            var packet = new byte[3 + eventLength];
-            Buffer.BlockCopy(prefix, 0, packet, 0, prefix.Length);
-            ReadExactly(port, packet, 3, eventLength);
-
-            var checksum = packet.Skip(3).Take(packet.Length - 4).Sum(value => value) & 0xFF;
-            if (packet[^1] != (byte)checksum)
-                continue;
-
-            if (packet.Length < 14 ||
-                packet[3] != 0x00 ||
-                packet[4] != 0x96 ||
-                packet[5] != 0xC3 ||
-                packet[6] != 0x14 ||
-                packet[7] != 0x04 ||
-                packet[8] != 0x10 ||
-                packet[9] != (byte)(transactionId & 0xFF) ||
-                packet[10] != (byte)(transactionId >> 8))
-            {
-                continue;
-            }
-
-            return packet[12];
-        }
-
-        return null;
+        _controlReaderThread.Start();
     }
 
-    private static byte[] ReadNextControlEvent(SerialPort port)
+    private void ControlReaderLoop(SerialPort port)
     {
-        // Serial is a byte stream: notifications and replies can arrive between
-        // commands. Resynchronise on the event marker instead of assuming the
-        // next three bytes always begin a packet.
-        var previous = 0;
-        for (var scanned = 0; scanned < 256; scanned++)
+        var previous = -1;
+        while (_controlReaderRunning && port.IsOpen)
         {
-            var currentBuffer = new byte[1];
-            ReadExactly(port, currentBuffer, 0, 1);
-            var current = currentBuffer[0];
-
-            if (previous == 0x04 && current == 0xFF)
+            try
             {
-                var lengthBuffer = new byte[1];
-                ReadExactly(port, lengthBuffer, 0, 1);
-                var eventLength = lengthBuffer[0];
-                if (eventLength is < 9 or > 61)
+                var current = port.ReadByte();
+                if (previous == 0x04 && current == 0xFF)
                 {
-                    previous = 0;
-                    continue;
+                    var eventLength = port.ReadByte();
+                    if (eventLength is < 9 or > 61) { previous = -1; continue; }
+                    var packet = new byte[3 + eventLength];
+                    packet[0] = 0x04; packet[1] = 0xFF; packet[2] = (byte)eventLength;
+                    for (var i = 3; i < packet.Length; i++)
+                        packet[i] = (byte)port.ReadByte();
+
+                    var checksum = packet.Skip(3).Take(packet.Length - 4).Sum(value => value) & 0xFF;
+                    if (packet[^1] == (byte)checksum && packet[3] == 0x00 &&
+                        packet[4] == 0x96 && packet[5] == 0xC3 && packet[6] == 0x14)
+                    {
+                        _controlEvents.Enqueue(packet);
+                        while (_controlEvents.Count > 100 && _controlEvents.TryDequeue(out _)) { }
+                        _controlEventAvailable.Set();
+                        if (packet[8] == 0x20)
+                            Dispatcher.BeginInvoke(new Action(() => ApplyHeadsetNotification(packet)));
+                    }
+                    previous = -1;
                 }
-
-                var packet = new byte[3 + eventLength];
-                packet[0] = 0x04;
-                packet[1] = 0xFF;
-                packet[2] = eventLength;
-                ReadExactly(port, packet, 3, eventLength);
-
-                var checksum = packet.Skip(3).Take(packet.Length - 4).Sum(value => value) & 0xFF;
-                if (packet[^1] == (byte)checksum)
-                    return packet;
-
-                previous = 0;
-                continue;
+                else previous = current;
             }
-
-            previous = current;
+            catch (TimeoutException) { }
+            catch (IOException) { break; }
+            catch (InvalidOperationException) { break; }
         }
-
-        throw new InvalidDataException("Could not find a valid headset event packet in the serial data.");
     }
 
-    private static void ReadExactly(SerialPort port, byte[] buffer, int offset, int count)
+    private void ApplyHeadsetNotification(byte[] packet)
     {
-        while (count > 0)
+        if (_serialPort?.IsOpen != true || packet.Length < 13) return;
+        var payload = packet[11..^1];
+        switch (packet[7])
         {
-            var bytesRead = port.Read(buffer, offset, count);
-            if (bytesRead <= 0)
-                throw new TimeoutException("Timed out while reading a reply from the headset.");
-
-            offset += bytesRead;
-            count -= bytesRead;
+            case 0x21 when payload.Length == 3 && payload[0] <= 1 && payload[1] <= 30:
+                _headphoneMuted = payload[0] == 1;
+                _headphoneVolume = payload[1];
+                _headphoneVolumePercent = payload[2];
+                UpdateHeadphoneVolumeControls();
+                break;
+            case 0x22 when payload.Length == 1 && payload[0] <= 100:
+                _gameChatBalance = payload[0];
+                UpdateGameChatBalanceControls();
+                break;
+            case 0x04 when payload.Length == 2 && payload[1] <= 100:
+                BatteryText.Text = $"{payload[1]}%";
+                SetBatteryState(payload[1]);
+                break;
         }
     }
 
@@ -1046,8 +1016,12 @@ public partial class MainWindow : Window
         _batteryRefreshTimer.Stop();
         _settingsWriteTimer.Stop();
         _pendingSettingsWrite = null;
+        _controlReaderRunning = false;
+        _controlEventAvailable.Set();
         try
         {
+            if (_controlReaderThread is { IsAlive: true } reader && reader != Thread.CurrentThread)
+                reader.Join(500);
             if (_serialPort?.IsOpen == true)
                 _serialPort.Close();
         }
@@ -1059,6 +1033,8 @@ public partial class MainWindow : Window
         {
             _serialPort?.Dispose();
             _serialPort = null;
+            _controlReaderThread = null;
+            while (_controlEvents.TryDequeue(out _)) { }
         }
 
         SetBatteryState(null);
