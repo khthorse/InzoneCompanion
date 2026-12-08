@@ -23,6 +23,10 @@ public partial class MainWindow : Window
     private int _lastWarningLevel;
     private bool _allowExit;
     private bool _isTrayPreview;
+    private byte _ambientMode;
+    private byte _ambientLevel = 10;
+    private bool _voiceFocus;
+    private bool _updatingSoundControls;
 
     public MainWindow()
     {
@@ -172,6 +176,27 @@ public partial class MainWindow : Window
                 ConnectionDetail.Text = ex.Message;
             }
 
+            try
+            {
+                var ambientSettings = ReadAmbientSettings(_serialPort);
+                _ambientMode = ambientSettings.Mode;
+                _ambientLevel = ambientSettings.Level;
+                _voiceFocus = ambientSettings.VoiceFocus;
+                UpdateSoundControls();
+                AmbientStatusText.Text = "Sound settings read from the INZONE H9.";
+                SetSoundControlsEnabled(true);
+            }
+            catch (TimeoutException)
+            {
+                AmbientStatusText.Text = "The headset did not return its sound settings. Battery monitoring remains available.";
+                SetSoundControlsEnabled(false);
+            }
+            catch (InvalidDataException ex)
+            {
+                AmbientStatusText.Text = ex.Message;
+                SetSoundControlsEnabled(false);
+            }
+
             _batteryRefreshTimer.Start();
         }
         catch (Exception ex)
@@ -183,6 +208,149 @@ public partial class MainWindow : Window
             ConnectButton.Content = "Connect";
             SetBatteryState(null);
         }
+    }
+
+    private void SoundModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_serialPort?.IsOpen != true || sender is not System.Windows.Controls.Button button ||
+            !byte.TryParse(button.Tag?.ToString(), out var mode))
+            return;
+
+        ApplySoundSettings(mode, _ambientLevel, _voiceFocus);
+    }
+
+    private void AmbientLevelSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (AmbientLevelText is not null)
+            AmbientLevelText.Text = $"{(int)AmbientLevelSlider.Value} / 20";
+    }
+
+    private void ApplySoundSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        ApplySoundSettings(_ambientMode, (byte)AmbientLevelSlider.Value, VoiceFocusCheckBox.IsChecked == true);
+    }
+
+    private void ApplySoundSettings(byte mode, byte level, bool voiceFocus)
+    {
+        if (_serialPort?.IsOpen != true)
+        {
+            AmbientStatusText.Text = "Connect to the headset before changing sound settings.";
+            return;
+        }
+
+        try
+        {
+            AmbientStatusText.Text = "Sending setting to headset…";
+            SetSoundControlsEnabled(false);
+            var result = WriteAmbientSettings(_serialPort, mode, level, voiceFocus);
+            _ambientMode = result.Mode;
+            _ambientLevel = result.Level;
+            _voiceFocus = result.VoiceFocus;
+            UpdateSoundControls();
+            AmbientStatusText.Text = "Headset confirmed the new sound settings.";
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        {
+            AmbientStatusText.Text = $"Could not confirm the change: {ex.Message}";
+        }
+        finally
+        {
+            SetSoundControlsEnabled(_serialPort?.IsOpen == true);
+        }
+    }
+
+    private void SetSoundControlsEnabled(bool enabled)
+    {
+        SoundOffButton.IsEnabled = enabled;
+        NoiseCancellingButton.IsEnabled = enabled;
+        AmbientButton.IsEnabled = enabled;
+        AmbientLevelSlider.IsEnabled = enabled;
+        VoiceFocusCheckBox.IsEnabled = enabled;
+        ApplySoundSettingsButton.IsEnabled = enabled;
+    }
+
+    private void UpdateSoundControls()
+    {
+        _updatingSoundControls = true;
+        try
+        {
+            AmbientLevelSlider.Value = Math.Clamp(_ambientLevel, (byte)1, (byte)20);
+            AmbientLevelText.Text = $"{_ambientLevel} / 20";
+            VoiceFocusCheckBox.IsChecked = _voiceFocus;
+            SoundOffButton.FontWeight = _ambientMode == 0 ? FontWeights.Bold : FontWeights.Normal;
+            NoiseCancellingButton.FontWeight = _ambientMode == 1 ? FontWeights.Bold : FontWeights.Normal;
+            AmbientButton.FontWeight = _ambientMode == 2 ? FontWeights.Bold : FontWeights.Normal;
+        }
+        finally
+        {
+            _updatingSoundControls = false;
+        }
+    }
+
+    private static (byte Mode, byte Level, bool VoiceFocus) ReadAmbientSettings(SerialPort port)
+    {
+        var payload = ExchangeControlPacket(port, 0x41, 0x01, Array.Empty<byte>(), 0x10);
+        if (payload.Length != 4 || payload[0] > 2 || payload[1] is < 1 or > 20 || payload[3] > 1)
+            throw new InvalidDataException("The headset returned an invalid ambient sound setting.");
+        return (payload[0], payload[1], payload[3] == 1);
+    }
+
+    private static (byte Mode, byte Level, bool VoiceFocus) WriteAmbientSettings(
+        SerialPort port, byte mode, byte level, bool voiceFocus)
+    {
+        if (mode > 2 || level is < 1 or > 20)
+            throw new ArgumentOutOfRangeException(nameof(mode), "Sound mode or ambient level is outside the supported range.");
+
+        var parameters = new byte[] { mode, level, 0xFF, voiceFocus ? (byte)1 : (byte)0 };
+        var payload = ExchangeControlPacket(port, 0x41, 0x02, parameters, 0x20);
+        if (payload.Length != 4 || payload[0] > 2 || payload[1] is < 1 or > 20 || payload[3] > 1)
+            throw new InvalidDataException("The headset returned an invalid confirmation for the sound setting.");
+        return (payload[0], payload[1], payload[3] == 1);
+    }
+
+    private static byte[] ExchangeControlPacket(
+        SerialPort port, byte eventId, byte commandType, byte[] parameters, byte expectedReplyType)
+    {
+        var transactionId = (ushort)Random.Shared.Next(1, ushort.MaxValue);
+        var command = new byte[12 + parameters.Length];
+        command[0] = 0x01;
+        command[1] = 0x00;
+        command[2] = 0xFC;
+        command[3] = (byte)(8 + parameters.Length);
+        command[4] = 0x96;
+        command[5] = 0xC3;
+        command[6] = 0x41;
+        command[7] = eventId;
+        command[8] = commandType;
+        command[9] = (byte)(transactionId & 0xFF);
+        command[10] = (byte)(transactionId >> 8);
+        Buffer.BlockCopy(parameters, 0, command, 11, parameters.Length);
+        command[^1] = (byte)(command.Skip(4).Take(command.Length - 5).Sum(value => value) & 0xFF);
+
+        port.DiscardInBuffer();
+        port.Write(command, 0, command.Length);
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var prefix = new byte[3];
+            ReadExactly(port, prefix, 0, 3);
+            if (prefix[0] != 0x04 || prefix[1] != 0xFF || prefix[2] is < 9 or > 61)
+                throw new InvalidDataException("The dongle returned an unexpected packet header.");
+
+            var packet = new byte[3 + prefix[2]];
+            Buffer.BlockCopy(prefix, 0, packet, 0, 3);
+            ReadExactly(port, packet, 3, prefix[2]);
+            var checksum = packet.Skip(3).Take(packet.Length - 4).Sum(value => value) & 0xFF;
+            if (packet[^1] != (byte)checksum)
+                continue;
+
+            if (packet[3] == 0x00 && packet[4] == 0x96 && packet[5] == 0xC3 &&
+                packet[6] == 0x14 && packet[7] == eventId && packet[8] == expectedReplyType &&
+                packet[9] == (byte)(transactionId & 0xFF) && packet[10] == (byte)(transactionId >> 8))
+                return packet[11..^1];
+        }
+
+        throw new TimeoutException("No matching confirmation arrived from the headset.");
     }
 
     private void BatteryRefreshTimer_Tick(object? sender, EventArgs e)
@@ -467,6 +635,8 @@ public partial class MainWindow : Window
         }
 
         SetBatteryState(null);
+        SetSoundControlsEnabled(false);
+        AmbientStatusText.Text = "Connect to the headset to read sound settings.";
 
         if (IsLoaded)
         {
