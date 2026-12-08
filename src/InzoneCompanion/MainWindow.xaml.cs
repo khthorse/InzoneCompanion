@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private volatile bool _controlReaderRunning;
     private ushort _transactionId;
     private readonly DispatcherTimer _batteryRefreshTimer;
+    private readonly DispatcherTimer _deviceSettingsRefreshTimer;
     private readonly DispatcherTimer _settingsWriteTimer;
     private Action? _pendingSettingsWrite;
     private bool _isUpdatingControls;
@@ -51,6 +52,12 @@ public partial class MainWindow : Window
             Interval = TimeSpan.FromSeconds(30)
         };
         _batteryRefreshTimer.Tick += BatteryRefreshTimer_Tick;
+
+        _deviceSettingsRefreshTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(5)
+        };
+        _deviceSettingsRefreshTimer.Tick += DeviceSettingsRefreshTimer_Tick;
 
         _settingsWriteTimer = new DispatcherTimer
         {
@@ -280,6 +287,7 @@ public partial class MainWindow : Window
                 : string.Join(" ", audioReadErrors);
 
             _batteryRefreshTimer.Start();
+            _deviceSettingsRefreshTimer.Start();
         }
         catch (Exception ex)
         {
@@ -737,6 +745,44 @@ public partial class MainWindow : Window
         write?.Invoke();
     }
 
+    private void DeviceSettingsRefreshTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_serialPort?.IsOpen != true)
+        {
+            _deviceSettingsRefreshTimer.Stop();
+            return;
+        }
+
+        // The Sony control protocol does not guarantee that physical dial/button
+        // changes are pushed immediately. Periodically re-read these two settings,
+        // while the event reader continues to apply unsolicited notifications.
+        try
+        {
+            var volume = ReadHeadphoneVolume(_serialPort);
+            _headphoneMuted = volume.Muted;
+            _headphoneVolume = volume.Value;
+            _headphoneVolumePercent = volume.Percent;
+            UpdateHeadphoneVolumeControls();
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        {
+            // Keep the last known value; the next refresh will retry.
+        }
+
+        try
+        {
+            var ambient = ReadAmbientSettings(_serialPort);
+            _ambientMode = ambient.Mode;
+            _ambientLevel = ambient.Level;
+            _voiceFocus = ambient.VoiceFocus;
+            UpdateSoundControls();
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        {
+            // Keep the last known value; the next refresh will retry.
+        }
+    }
+
     private void BatteryRefreshTimer_Tick(object? sender, EventArgs e)
     {
         if (_serialPort?.IsOpen != true)
@@ -1004,6 +1050,14 @@ public partial class MainWindow : Window
                 _gameChatBalance = payload[0];
                 UpdateGameChatBalanceControls();
                 break;
+            case 0x41 when payload.Length == 4 && payload[0] <= 2 &&
+                payload[1] is >= 1 and <= 20 && payload[3] <= 1:
+                _ambientMode = payload[0];
+                _ambientLevel = payload[1];
+                _voiceFocus = payload[3] == 1;
+                UpdateSoundControls();
+                AmbientStatusText.Text = "Sound settings updated from the INZONE H9.";
+                break;
             case 0x04 when payload.Length == 2 && payload[1] <= 100:
                 BatteryText.Text = $"{payload[1]}%";
                 SetBatteryState(payload[1]);
@@ -1014,6 +1068,7 @@ public partial class MainWindow : Window
     private void DisconnectFromDevice()
     {
         _batteryRefreshTimer.Stop();
+        _deviceSettingsRefreshTimer.Stop();
         _settingsWriteTimer.Stop();
         _pendingSettingsWrite = null;
         _controlReaderRunning = false;
