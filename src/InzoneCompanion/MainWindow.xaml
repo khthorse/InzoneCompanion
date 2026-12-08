@@ -1,8 +1,8 @@
 <Window x:Class="InzoneCompanion.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="INZONE Companion" Height="720" Width="1080"
-        MinHeight="620" MinWidth="900"
+        Title="INZONE Companion" Height="780" Width="1080"
+        MinHeight="680" MinWidth="900"
         Background="{StaticResource WindowBrush}"
         Foreground="{StaticResource PrimaryTextBrush}"
         WindowStartupLocation="CenterScreen">
@@ -149,6 +149,22 @@
                             ValueChanged="SidetoneSlider_ValueChanged"/>
                     <TextBlock x:Name="SidetoneStatusText"
                                Text="Connect to the headset to read sidetone."
+                               TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
+                               FontSize="11" Margin="0,4,0,0"/>
+                    <Separator Margin="0,18,0,16" Background="#343B46"/>
+                    <TextBlock Text="Auto power off" FontSize="16" FontWeight="SemiBold"/>
+                    <ComboBox x:Name="AutoPowerOffSelector" Margin="0,10,0,8"
+                              MinHeight="34" IsEnabled="False"
+                              SelectionChanged="AutoPowerOffSelector_SelectionChanged">
+                        <ComboBoxItem Content="Never" Tag="00"/>
+                        <ComboBoxItem Content="5 minutes" Tag="05"/>
+                        <ComboBoxItem Content="15 minutes" Tag="0F"/>
+                        <ComboBoxItem Content="30 minutes" Tag="1E"/>
+                        <ComboBoxItem Content="60 minutes" Tag="3C"/>
+                        <ComboBoxItem Content="180 minutes" Tag="B4"/>
+                    </ComboBox>
+                    <TextBlock x:Name="AutoPowerOffStatusText"
+                               Text="Connect to the headset to read auto power off."
                                TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
                                FontSize="11" Margin="0,4,0,0"/>
                 </StackPanel>
