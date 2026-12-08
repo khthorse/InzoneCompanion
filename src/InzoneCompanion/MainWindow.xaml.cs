@@ -26,7 +26,6 @@ public partial class MainWindow : Window
     private byte _ambientMode;
     private byte _ambientLevel = 10;
     private bool _voiceFocus;
-    private bool _updatingSoundControls;
 
     public MainWindow()
     {
@@ -191,7 +190,7 @@ public partial class MainWindow : Window
                 AmbientStatusText.Text = "The headset did not return its sound settings. Battery monitoring remains available.";
                 SetSoundControlsEnabled(false);
             }
-            catch (InvalidDataException ex)
+            catch (Exception ex) when (ex is InvalidDataException or IOException)
             {
                 AmbientStatusText.Text = ex.Message;
                 SetSoundControlsEnabled(false);
@@ -271,7 +270,6 @@ public partial class MainWindow : Window
 
     private void UpdateSoundControls()
     {
-        _updatingSoundControls = true;
         try
         {
             AmbientLevelSlider.Value = Math.Clamp(_ambientLevel, (byte)1, (byte)20);
@@ -281,9 +279,6 @@ public partial class MainWindow : Window
             NoiseCancellingButton.FontWeight = _ambientMode == 1 ? FontWeights.Bold : FontWeights.Normal;
             AmbientButton.FontWeight = _ambientMode == 2 ? FontWeights.Bold : FontWeights.Normal;
         }
-        finally
-        {
-            _updatingSoundControls = false;
         }
     }
 
