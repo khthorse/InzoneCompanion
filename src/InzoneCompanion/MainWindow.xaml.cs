@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Ports;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace InzoneCompanion;
 
@@ -8,10 +9,16 @@ public partial class MainWindow : Window
 {
     private SerialPort? _serialPort;
     private ushort _transactionId;
+    private readonly DispatcherTimer _batteryRefreshTimer;
 
     public MainWindow()
     {
         InitializeComponent();
+        _batteryRefreshTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(30)
+        };
+        _batteryRefreshTimer.Tick += BatteryRefreshTimer_Tick;
         RefreshPorts();
         Closed += (_, _) => DisconnectFromDevice();
     }
@@ -83,6 +90,8 @@ public partial class MainWindow : Window
                 ConnectionStatus.Text = "Serial link open";
                 ConnectionDetail.Text = ex.Message;
             }
+
+            _batteryRefreshTimer.Start();
         }
         catch (Exception ex)
         {
@@ -91,6 +100,49 @@ public partial class MainWindow : Window
             ConnectionStatus.Text = "Connection failed";
             ConnectionDetail.Text = ex.Message;
             ConnectButton.Content = "Connect";
+        }
+    }
+
+    private void BatteryRefreshTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_serialPort?.IsOpen != true)
+        {
+            _batteryRefreshTimer.Stop();
+            return;
+        }
+
+        try
+        {
+            var battery = ReadBatteryPercentage(_serialPort);
+            if (battery is byte percent)
+            {
+                BatteryText.Text = percent <= 100 ? $"{percent}%" : "Not reported";
+                ConnectionStatus.Text = "Headset responding";
+                ConnectionDetail.Text = percent <= 100
+                    ? $"Battery updated at {DateTime.Now:HH:mm:ss}. Next update in 30 seconds."
+                    : "The headset replied, but its battery percentage is not currently reported.";
+            }
+            else
+            {
+                ConnectionStatus.Text = "Serial link open";
+                ConnectionDetail.Text = "No matching battery reply was received. The previous reading is being kept; the app will try again in 30 seconds.";
+            }
+        }
+        catch (TimeoutException)
+        {
+            ConnectionStatus.Text = "Serial link open";
+            ConnectionDetail.Text = "Battery refresh timed out. The previous reading is being kept; the app will try again in 30 seconds.";
+        }
+        catch (InvalidDataException ex)
+        {
+            ConnectionStatus.Text = "Serial link open";
+            ConnectionDetail.Text = $"{ex.Message} The app will try again in 30 seconds.";
+        }
+        catch (IOException ex)
+        {
+            _batteryRefreshTimer.Stop();
+            ConnectionStatus.Text = "Device communication error";
+            ConnectionDetail.Text = ex.Message;
         }
     }
 
@@ -164,6 +216,7 @@ public partial class MainWindow : Window
 
     private void DisconnectFromDevice()
     {
+        _batteryRefreshTimer.Stop();
         try
         {
             if (_serialPort?.IsOpen == true)
