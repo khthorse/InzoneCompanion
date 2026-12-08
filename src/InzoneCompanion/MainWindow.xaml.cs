@@ -20,7 +20,6 @@ public partial class MainWindow : Window
     private volatile bool _controlReaderRunning;
     private ushort _transactionId;
     private readonly DispatcherTimer _batteryRefreshTimer;
-    private readonly DispatcherTimer _deviceSettingsRefreshTimer;
     private readonly DispatcherTimer _settingsWriteTimer;
     private Action? _pendingSettingsWrite;
     private bool _isUpdatingControls;
@@ -52,12 +51,6 @@ public partial class MainWindow : Window
             Interval = TimeSpan.FromSeconds(30)
         };
         _batteryRefreshTimer.Tick += BatteryRefreshTimer_Tick;
-
-        _deviceSettingsRefreshTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromSeconds(5)
-        };
-        _deviceSettingsRefreshTimer.Tick += DeviceSettingsRefreshTimer_Tick;
 
         _settingsWriteTimer = new DispatcherTimer
         {
@@ -287,7 +280,6 @@ public partial class MainWindow : Window
                 : string.Join(" ", audioReadErrors);
 
             _batteryRefreshTimer.Start();
-            _deviceSettingsRefreshTimer.Start();
         }
         catch (Exception ex)
         {
@@ -745,44 +737,6 @@ public partial class MainWindow : Window
         write?.Invoke();
     }
 
-    private void DeviceSettingsRefreshTimer_Tick(object? sender, EventArgs e)
-    {
-        if (_serialPort?.IsOpen != true)
-        {
-            _deviceSettingsRefreshTimer.Stop();
-            return;
-        }
-
-        // The Sony control protocol does not guarantee that physical dial/button
-        // changes are pushed immediately. Periodically re-read these two settings,
-        // while the event reader continues to apply unsolicited notifications.
-        try
-        {
-            var volume = ReadHeadphoneVolume(_serialPort);
-            _headphoneMuted = volume.Muted;
-            _headphoneVolume = volume.Value;
-            _headphoneVolumePercent = volume.Percent;
-            UpdateHeadphoneVolumeControls();
-        }
-        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
-        {
-            // Keep the last known value; the next refresh will retry.
-        }
-
-        try
-        {
-            var ambient = ReadAmbientSettings(_serialPort);
-            _ambientMode = ambient.Mode;
-            _ambientLevel = ambient.Level;
-            _voiceFocus = ambient.VoiceFocus;
-            UpdateSoundControls();
-        }
-        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
-        {
-            // Keep the last known value; the next refresh will retry.
-        }
-    }
-
     private void BatteryRefreshTimer_Tick(object? sender, EventArgs e)
     {
         if (_serialPort?.IsOpen != true)
@@ -1021,7 +975,7 @@ public partial class MainWindow : Window
                         _controlEvents.Enqueue(packet);
                         while (_controlEvents.Count > 100 && _controlEvents.TryDequeue(out _)) { }
                         _controlEventAvailable.Set();
-                        if (packet[8] == 0x20)
+                        if (packet[8] is 0x20 or 0xA0)
                             Dispatcher.BeginInvoke(new Action(() => ApplyHeadsetNotification(packet)));
                     }
                     previous = -1;
@@ -1068,7 +1022,6 @@ public partial class MainWindow : Window
     private void DisconnectFromDevice()
     {
         _batteryRefreshTimer.Stop();
-        _deviceSettingsRefreshTimer.Stop();
         _settingsWriteTimer.Stop();
         _pendingSettingsWrite = null;
         _controlReaderRunning = false;
