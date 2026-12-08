@@ -26,6 +26,10 @@ public partial class MainWindow : Window
     private byte _ambientMode;
     private byte _ambientLevel = 10;
     private bool _voiceFocus;
+    private byte _headphoneVolume;
+    private byte _headphoneVolumePercent = 0xFF;
+    private bool _headphoneMuted;
+    private byte _gameChatBalance = 50;
 
     public MainWindow()
     {
@@ -196,6 +200,38 @@ public partial class MainWindow : Window
                 SetSoundControlsEnabled(false);
             }
 
+            var audioReadErrors = new List<string>();
+            try
+            {
+                var volume = ReadHeadphoneVolume(_serialPort);
+                _headphoneMuted = volume.Muted;
+                _headphoneVolume = volume.Value;
+                _headphoneVolumePercent = volume.Percent;
+                UpdateHeadphoneVolumeControls();
+                SetHeadphoneVolumeControlsEnabled(true);
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            {
+                audioReadErrors.Add($"Headphone volume: {ex.Message}");
+                SetHeadphoneVolumeControlsEnabled(false);
+            }
+
+            try
+            {
+                _gameChatBalance = ReadGameChatBalance(_serialPort);
+                UpdateGameChatBalanceControls();
+                SetGameChatBalanceControlsEnabled(true);
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            {
+                audioReadErrors.Add($"Game/Chat balance: {ex.Message}");
+                SetGameChatBalanceControlsEnabled(false);
+            }
+
+            AudioControlsStatusText.Text = audioReadErrors.Count == 0
+                ? "Headphone volume and Game/Chat balance read from the INZONE H9."
+                : string.Join(" ", audioReadErrors);
+
             _batteryRefreshTimer.Start();
         }
         catch (Exception ex)
@@ -342,6 +378,151 @@ public partial class MainWindow : Window
         }
 
         throw new TimeoutException("No matching confirmation arrived from the headset.");
+    }
+
+    private void HeadphoneVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (HeadphoneVolumeText is not null)
+            HeadphoneVolumeText.Text = $"{(int)HeadphoneVolumeSlider.Value} / 30";
+    }
+
+    private void ApplyHeadphoneVolumeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_serialPort?.IsOpen != true)
+            return;
+
+        try
+        {
+            SetHeadphoneVolumeControlsEnabled(false);
+            var result = WriteHeadphoneVolume(
+                _serialPort,
+                HeadphoneMuteCheckBox.IsChecked == true,
+                (byte)HeadphoneVolumeSlider.Value,
+                _headphoneVolumePercent);
+            _headphoneMuted = result.Muted;
+            _headphoneVolume = result.Value;
+            _headphoneVolumePercent = result.Percent;
+            UpdateHeadphoneVolumeControls();
+            AudioControlsStatusText.Text = "Headphone volume change confirmed by the headset.";
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        {
+            AudioControlsStatusText.Text = $"Headphone volume was not confirmed: {ex.Message}";
+        }
+        finally
+        {
+            SetHeadphoneVolumeControlsEnabled(_serialPort?.IsOpen == true);
+        }
+    }
+
+    private void GameChatBalanceSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (GameChatBalanceText is null)
+            return;
+
+        var value = (int)GameChatBalanceSlider.Value;
+        GameChatBalanceText.Text = value switch
+        {
+            0 => "All Game",
+            50 => "Balanced",
+            100 => "All Chat",
+            _ when value < 50 => $"Game +{(50 - value) / 10.0:0.0}",
+            _ => $"Chat +{(value - 50) / 10.0:0.0}"
+        };
+    }
+
+    private void ApplyGameChatBalanceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_serialPort?.IsOpen != true)
+            return;
+
+        try
+        {
+            SetGameChatBalanceControlsEnabled(false);
+            _gameChatBalance = WriteGameChatBalance(_serialPort, (byte)GameChatBalanceSlider.Value);
+            UpdateGameChatBalanceControls();
+            AudioControlsStatusText.Text = "Game/Chat balance change confirmed by the headset.";
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        {
+            AudioControlsStatusText.Text = $"Game/Chat balance was not confirmed: {ex.Message}";
+        }
+        finally
+        {
+            SetGameChatBalanceControlsEnabled(_serialPort?.IsOpen == true);
+        }
+    }
+
+    private void SetHeadphoneVolumeControlsEnabled(bool enabled)
+    {
+        HeadphoneVolumeSlider.IsEnabled = enabled;
+        HeadphoneMuteCheckBox.IsEnabled = enabled;
+        ApplyHeadphoneVolumeButton.IsEnabled = enabled;
+    }
+
+    private void SetGameChatBalanceControlsEnabled(bool enabled)
+    {
+        GameChatBalanceSlider.IsEnabled = enabled;
+        ApplyGameChatBalanceButton.IsEnabled = enabled;
+    }
+
+    private void UpdateHeadphoneVolumeControls()
+    {
+        HeadphoneVolumeSlider.Value = _headphoneVolume;
+        HeadphoneVolumeText.Text = $"{_headphoneVolume} / 30";
+        HeadphoneMuteCheckBox.IsChecked = _headphoneMuted;
+    }
+
+    private void UpdateGameChatBalanceControls()
+    {
+        GameChatBalanceSlider.Value = _gameChatBalance;
+        var value = (int)_gameChatBalance;
+        GameChatBalanceText.Text = value switch
+        {
+            0 => "All Game",
+            50 => "Balanced",
+            100 => "All Chat",
+            _ when value < 50 => $"Game +{(50 - value) / 10.0:0.0}",
+            _ => $"Chat +{(value - 50) / 10.0:0.0}"
+        };
+    }
+
+    private static (bool Muted, byte Value, byte Percent) ReadHeadphoneVolume(SerialPort port)
+    {
+        var payload = ExchangeControlPacket(port, 0x21, 0x01, Array.Empty<byte>(), 0x10);
+        if (payload.Length != 3 || payload[0] > 1 || payload[1] > 30)
+            throw new InvalidDataException("The headset returned an invalid headphone volume.");
+        return (payload[0] == 1, payload[1], payload[2]);
+    }
+
+    private static (bool Muted, byte Value, byte Percent) WriteHeadphoneVolume(
+        SerialPort port, bool muted, byte value, byte percent)
+    {
+        if (value > 30)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        var parameters = new byte[] { muted ? (byte)1 : (byte)0, value, percent };
+        var payload = ExchangeControlPacket(port, 0x21, 0x02, parameters, 0x20);
+        if (payload.Length != 3 || payload[0] > 1 || payload[1] > 30)
+            throw new InvalidDataException("The headset returned an invalid headphone volume confirmation.");
+        return (payload[0] == 1, payload[1], payload[2]);
+    }
+
+    private static byte ReadGameChatBalance(SerialPort port)
+    {
+        var payload = ExchangeControlPacket(port, 0x22, 0x01, Array.Empty<byte>(), 0x10);
+        if (payload.Length != 1 || payload[0] > 100)
+            throw new InvalidDataException("The headset returned an invalid Game/Chat balance.");
+        return payload[0];
+    }
+
+    private static byte WriteGameChatBalance(SerialPort port, byte value)
+    {
+        if (value > 100)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        var payload = ExchangeControlPacket(port, 0x22, 0x02, new[] { value }, 0x20);
+        if (payload.Length != 1 || payload[0] > 100)
+            throw new InvalidDataException("The headset returned an invalid Game/Chat balance confirmation.");
+        return payload[0];
     }
 
     private void BatteryRefreshTimer_Tick(object? sender, EventArgs e)
@@ -627,7 +808,10 @@ public partial class MainWindow : Window
 
         SetBatteryState(null);
         SetSoundControlsEnabled(false);
+        SetHeadphoneVolumeControlsEnabled(false);
+        SetGameChatBalanceControlsEnabled(false);
         AmbientStatusText.Text = "Connect to the headset to read sound settings.";
+        AudioControlsStatusText.Text = "Connect to the headset to read audio settings.";
 
         if (IsLoaded)
         {
