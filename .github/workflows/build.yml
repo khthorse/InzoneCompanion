@@ -11,15 +11,34 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download source archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "source.zip"
+          $extractPath = Join-Path $env:RUNNER_TEMP "source"
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          $uri = "https://api.github.com/repos/$env:REPOSITORY/zipball/$env:SOURCE_REF"
+          Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $extractPath -Force
+          $sourceRoot = Get-ChildItem -Path $extractPath -Directory | Select-Object -First 1
+          if (-not $sourceRoot) { throw "The source archive was empty." }
+          Copy-Item -Path (Join-Path $sourceRoot.FullName "*") -Destination $env:GITHUB_WORKSPACE -Recurse -Force
+
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+
       - name: Restore
         run: dotnet restore src/InzoneCompanion/InzoneCompanion.csproj
+
       - name: Build
         run: dotnet build src/InzoneCompanion/InzoneCompanion.csproj --configuration Release --no-restore
