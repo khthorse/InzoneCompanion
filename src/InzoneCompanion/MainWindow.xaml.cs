@@ -270,16 +270,12 @@ public partial class MainWindow : Window
 
     private void UpdateSoundControls()
     {
-        try
-        {
-            AmbientLevelSlider.Value = Math.Clamp(_ambientLevel, (byte)1, (byte)20);
-            AmbientLevelText.Text = $"{_ambientLevel} / 20";
-            VoiceFocusCheckBox.IsChecked = _voiceFocus;
-            SoundOffButton.FontWeight = _ambientMode == 0 ? FontWeights.Bold : FontWeights.Normal;
-            NoiseCancellingButton.FontWeight = _ambientMode == 1 ? FontWeights.Bold : FontWeights.Normal;
-            AmbientButton.FontWeight = _ambientMode == 2 ? FontWeights.Bold : FontWeights.Normal;
-        }
-        }
+        AmbientLevelSlider.Value = Math.Clamp(_ambientLevel, (byte)1, (byte)20);
+        AmbientLevelText.Text = $"{_ambientLevel} / 20";
+        VoiceFocusCheckBox.IsChecked = _voiceFocus;
+        SoundOffButton.FontWeight = _ambientMode == 0 ? FontWeights.Bold : FontWeights.Normal;
+        NoiseCancellingButton.FontWeight = _ambientMode == 1 ? FontWeights.Bold : FontWeights.Normal;
+        AmbientButton.FontWeight = _ambientMode == 2 ? FontWeights.Bold : FontWeights.Normal;
     }
 
     private static (byte Mode, byte Level, bool VoiceFocus) ReadAmbientSettings(SerialPort port)
