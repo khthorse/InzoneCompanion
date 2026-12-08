@@ -33,6 +33,8 @@ public partial class MainWindow : Window
     private byte _headphoneVolumePercent = 0xFF;
     private bool _headphoneMuted;
     private byte _gameChatBalance = 50;
+    private byte _sidetoneVolume;
+    private byte _sidetonePercent = 0xFF;
 
     public MainWindow()
     {
@@ -237,8 +239,24 @@ public partial class MainWindow : Window
                 SetGameChatBalanceControlsEnabled(false);
             }
 
+            try
+            {
+                var sidetone = ReadSidetone(_serialPort);
+                _sidetoneVolume = sidetone.Value;
+                _sidetonePercent = sidetone.Percent;
+                UpdateSidetoneControls();
+                SetSidetoneControlsEnabled(true);
+                SidetoneStatusText.Text = "Sidetone read from the INZONE H9.";
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            {
+                audioReadErrors.Add($"Sidetone: {ex.Message}");
+                SetSidetoneControlsEnabled(false);
+                SidetoneStatusText.Text = ex.Message;
+            }
+
             AudioControlsStatusText.Text = audioReadErrors.Count == 0
-                ? "Headphone volume and Game/Chat balance read from the INZONE H9."
+                ? "Headphone volume, Game/Chat balance and sidetone read from the INZONE H9."
                 : string.Join(" ", audioReadErrors);
 
             _batteryRefreshTimer.Start();
@@ -439,6 +457,35 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SidetoneSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SidetoneValueText is null)
+            return;
+
+        SidetoneValueText.Text = $"{(int)SidetoneSlider.Value} / 10";
+        if (!_isUpdatingControls && _serialPort?.IsOpen == true)
+            QueueSettingsWrite(WriteCurrentSidetone);
+    }
+
+    private void WriteCurrentSidetone()
+    {
+        if (_serialPort?.IsOpen != true)
+            return;
+
+        try
+        {
+            var result = WriteSidetone(_serialPort, (byte)SidetoneSlider.Value, _sidetonePercent);
+            _sidetoneVolume = result.Value;
+            _sidetonePercent = result.Percent;
+            UpdateSidetoneControls();
+            SidetoneStatusText.Text = "Sidetone change confirmed by the headset.";
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        {
+            SidetoneStatusText.Text = $"Sidetone change was not confirmed: {ex.Message}";
+        }
+    }
+
     private void GameChatBalanceSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (GameChatBalanceText is null)
@@ -483,6 +530,25 @@ public partial class MainWindow : Window
     private void SetGameChatBalanceControlsEnabled(bool enabled)
     {
         GameChatBalanceSlider.IsEnabled = enabled;
+    }
+
+    private void SetSidetoneControlsEnabled(bool enabled)
+    {
+        SidetoneSlider.IsEnabled = enabled;
+    }
+
+    private void UpdateSidetoneControls()
+    {
+        _isUpdatingControls = true;
+        try
+        {
+            SidetoneSlider.Value = _sidetoneVolume;
+            SidetoneValueText.Text = $"{_sidetoneVolume} / 10";
+        }
+        finally
+        {
+            _isUpdatingControls = false;
+        }
     }
 
     private void UpdateHeadphoneVolumeControls()
@@ -539,6 +605,24 @@ public partial class MainWindow : Window
         if (payload.Length != 3 || payload[0] > 1 || payload[1] > 30)
             throw new InvalidDataException("The headset returned an invalid headphone volume confirmation.");
         return (payload[0] == 1, payload[1], payload[2]);
+    }
+
+    private static (byte Value, byte Percent) ReadSidetone(SerialPort port)
+    {
+        var payload = ExchangeControlPacket(port, 0x23, 0x01, Array.Empty<byte>(), 0x10);
+        if (payload.Length != 2 || payload[0] > 10)
+            throw new InvalidDataException("The headset returned an invalid sidetone setting.");
+        return (payload[0], payload[1]);
+    }
+
+    private static (byte Value, byte Percent) WriteSidetone(SerialPort port, byte value, byte percent)
+    {
+        if (value > 10)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        var payload = ExchangeControlPacket(port, 0x23, 0x02, new[] { value, percent }, 0x20);
+        if (payload.Length != 2 || payload[0] > 10)
+            throw new InvalidDataException("The headset returned an invalid sidetone confirmation.");
+        return (payload[0], payload[1]);
     }
 
     private static byte ReadGameChatBalance(SerialPort port)
@@ -861,7 +945,9 @@ public partial class MainWindow : Window
         SetSoundControlsEnabled(false);
         SetHeadphoneVolumeControlsEnabled(false);
         SetGameChatBalanceControlsEnabled(false);
+        SetSidetoneControlsEnabled(false);
         AmbientStatusText.Text = "Connect to the headset to read sound settings.";
+        SidetoneStatusText.Text = "Connect to the headset to read sidetone.";
         AudioControlsStatusText.Text = "Connect to the headset to read audio settings.";
 
         if (IsLoaded)
