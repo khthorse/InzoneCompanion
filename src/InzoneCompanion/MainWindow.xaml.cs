@@ -15,6 +15,9 @@ public partial class MainWindow : Window
     private SerialPort? _serialPort;
     private ushort _transactionId;
     private readonly DispatcherTimer _batteryRefreshTimer;
+    private readonly DispatcherTimer _settingsWriteTimer;
+    private Action? _pendingSettingsWrite;
+    private bool _isUpdatingControls;
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly Forms.ContextMenuStrip _trayMenu;
     private Drawing.Icon? _currentTrayIcon;
@@ -40,6 +43,12 @@ public partial class MainWindow : Window
             Interval = TimeSpan.FromSeconds(30)
         };
         _batteryRefreshTimer.Tick += BatteryRefreshTimer_Tick;
+
+        _settingsWriteTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _settingsWriteTimer.Tick += SettingsWriteTimer_Tick;
 
         _trayMenu = new Forms.ContextMenuStrip();
         _trayMenu.Items.Add("Open INZONE Companion", null, (_, _) => ShowMainWindow());
@@ -251,18 +260,27 @@ public partial class MainWindow : Window
             !byte.TryParse(button.Tag?.ToString(), out var mode))
             return;
 
+        _settingsWriteTimer.Stop();
+        _pendingSettingsWrite = null;
         ApplySoundSettings(mode, (byte)AmbientLevelSlider.Value, VoiceFocusCheckBox.IsChecked == true);
     }
 
     private void AmbientLevelSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (AmbientLevelText is not null)
-            AmbientLevelText.Text = $"{(int)AmbientLevelSlider.Value} / 20";
+        if (AmbientLevelText is null)
+            return;
+
+        AmbientLevelText.Text = $"{(int)AmbientLevelSlider.Value} / 20";
+        if (!_isUpdatingControls && _serialPort?.IsOpen == true)
+            QueueSettingsWrite(() => ApplySoundSettings(
+                _ambientMode, (byte)AmbientLevelSlider.Value, VoiceFocusCheckBox.IsChecked == true));
     }
 
-    private void ApplySoundSettingsButton_Click(object sender, RoutedEventArgs e)
+    private void VoiceFocusCheckBox_Changed(object sender, RoutedEventArgs e)
     {
-        ApplySoundSettings(_ambientMode, (byte)AmbientLevelSlider.Value, VoiceFocusCheckBox.IsChecked == true);
+        if (!_isUpdatingControls && _serialPort?.IsOpen == true)
+            QueueSettingsWrite(() => ApplySoundSettings(
+                _ambientMode, (byte)AmbientLevelSlider.Value, VoiceFocusCheckBox.IsChecked == true));
     }
 
     private void ApplySoundSettings(byte mode, byte level, bool voiceFocus)
@@ -301,17 +319,24 @@ public partial class MainWindow : Window
         AmbientButton.IsEnabled = enabled;
         AmbientLevelSlider.IsEnabled = enabled;
         VoiceFocusCheckBox.IsEnabled = enabled;
-        ApplySoundSettingsButton.IsEnabled = enabled;
     }
 
     private void UpdateSoundControls()
     {
-        AmbientLevelSlider.Value = Math.Clamp(_ambientLevel, (byte)1, (byte)20);
-        AmbientLevelText.Text = $"{_ambientLevel} / 20";
-        VoiceFocusCheckBox.IsChecked = _voiceFocus;
-        SoundOffButton.FontWeight = _ambientMode == 0 ? FontWeights.Bold : FontWeights.Normal;
-        NoiseCancellingButton.FontWeight = _ambientMode == 1 ? FontWeights.Bold : FontWeights.Normal;
-        AmbientButton.FontWeight = _ambientMode == 2 ? FontWeights.Bold : FontWeights.Normal;
+        _isUpdatingControls = true;
+        try
+        {
+            AmbientLevelSlider.Value = Math.Clamp(_ambientLevel, (byte)1, (byte)20);
+            AmbientLevelText.Text = $"{_ambientLevel} / 20";
+            VoiceFocusCheckBox.IsChecked = _voiceFocus;
+            SoundOffButton.FontWeight = _ambientMode == 0 ? FontWeights.Bold : FontWeights.Normal;
+            NoiseCancellingButton.FontWeight = _ambientMode == 1 ? FontWeights.Bold : FontWeights.Normal;
+            AmbientButton.FontWeight = _ambientMode == 2 ? FontWeights.Bold : FontWeights.Normal;
+        }
+        finally
+        {
+            _isUpdatingControls = false;
+        }
     }
 
     private static (byte Mode, byte Level, bool VoiceFocus) ReadAmbientSettings(SerialPort port)
@@ -382,18 +407,27 @@ public partial class MainWindow : Window
 
     private void HeadphoneVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (HeadphoneVolumeText is not null)
-            HeadphoneVolumeText.Text = $"{(int)HeadphoneVolumeSlider.Value} / 30";
+        if (HeadphoneVolumeText is null)
+            return;
+
+        HeadphoneVolumeText.Text = $"{(int)HeadphoneVolumeSlider.Value} / 30";
+        if (!_isUpdatingControls && _serialPort?.IsOpen == true)
+            QueueSettingsWrite(WriteCurrentHeadphoneVolume);
     }
 
-    private void ApplyHeadphoneVolumeButton_Click(object sender, RoutedEventArgs e)
+    private void HeadphoneMuteCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isUpdatingControls && _serialPort?.IsOpen == true)
+            QueueSettingsWrite(WriteCurrentHeadphoneVolume);
+    }
+
+    private void WriteCurrentHeadphoneVolume()
     {
         if (_serialPort?.IsOpen != true)
             return;
 
         try
         {
-            SetHeadphoneVolumeControlsEnabled(false);
             var result = WriteHeadphoneVolume(
                 _serialPort,
                 HeadphoneMuteCheckBox.IsChecked == true,
@@ -408,10 +442,6 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
         {
             AudioControlsStatusText.Text = $"Headphone volume was not confirmed: {ex.Message}";
-        }
-        finally
-        {
-            SetHeadphoneVolumeControlsEnabled(_serialPort?.IsOpen == true);
         }
     }
 
@@ -429,16 +459,18 @@ public partial class MainWindow : Window
             _ when value < 50 => $"Game +{(50 - value) / 10.0:0.0}",
             _ => $"Chat +{(value - 50) / 10.0:0.0}"
         };
+
+        if (!_isUpdatingControls && _serialPort?.IsOpen == true)
+            QueueSettingsWrite(WriteCurrentGameChatBalance);
     }
 
-    private void ApplyGameChatBalanceButton_Click(object sender, RoutedEventArgs e)
+    private void WriteCurrentGameChatBalance()
     {
         if (_serialPort?.IsOpen != true)
             return;
 
         try
         {
-            SetGameChatBalanceControlsEnabled(false);
             _gameChatBalance = WriteGameChatBalance(_serialPort, (byte)GameChatBalanceSlider.Value);
             UpdateGameChatBalanceControls();
             AudioControlsStatusText.Text = "Game/Chat balance change confirmed by the headset.";
@@ -447,35 +479,45 @@ public partial class MainWindow : Window
         {
             AudioControlsStatusText.Text = $"Game/Chat balance was not confirmed: {ex.Message}";
         }
-        finally
-        {
-            SetGameChatBalanceControlsEnabled(_serialPort?.IsOpen == true);
-        }
     }
 
     private void SetHeadphoneVolumeControlsEnabled(bool enabled)
     {
         HeadphoneVolumeSlider.IsEnabled = enabled;
         HeadphoneMuteCheckBox.IsEnabled = enabled;
-        ApplyHeadphoneVolumeButton.IsEnabled = enabled;
     }
 
     private void SetGameChatBalanceControlsEnabled(bool enabled)
     {
         GameChatBalanceSlider.IsEnabled = enabled;
-        ApplyGameChatBalanceButton.IsEnabled = enabled;
     }
 
     private void UpdateHeadphoneVolumeControls()
     {
-        HeadphoneVolumeSlider.Value = _headphoneVolume;
-        HeadphoneVolumeText.Text = $"{_headphoneVolume} / 30";
-        HeadphoneMuteCheckBox.IsChecked = _headphoneMuted;
+        _isUpdatingControls = true;
+        try
+        {
+            HeadphoneVolumeSlider.Value = _headphoneVolume;
+            HeadphoneVolumeText.Text = $"{_headphoneVolume} / 30";
+            HeadphoneMuteCheckBox.IsChecked = _headphoneMuted;
+        }
+        finally
+        {
+            _isUpdatingControls = false;
+        }
     }
 
     private void UpdateGameChatBalanceControls()
     {
-        GameChatBalanceSlider.Value = _gameChatBalance;
+        _isUpdatingControls = true;
+        try
+        {
+            GameChatBalanceSlider.Value = _gameChatBalance;
+        }
+        finally
+        {
+            _isUpdatingControls = false;
+        }
         var value = (int)_gameChatBalance;
         GameChatBalanceText.Text = value switch
         {
@@ -523,6 +565,21 @@ public partial class MainWindow : Window
         if (payload.Length != 1 || payload[0] > 100)
             throw new InvalidDataException("The headset returned an invalid Game/Chat balance confirmation.");
         return payload[0];
+    }
+
+    private void QueueSettingsWrite(Action write)
+    {
+        _pendingSettingsWrite = write;
+        _settingsWriteTimer.Stop();
+        _settingsWriteTimer.Start();
+    }
+
+    private void SettingsWriteTimer_Tick(object? sender, EventArgs e)
+    {
+        _settingsWriteTimer.Stop();
+        var write = _pendingSettingsWrite;
+        _pendingSettingsWrite = null;
+        write?.Invoke();
     }
 
     private void BatteryRefreshTimer_Tick(object? sender, EventArgs e)
@@ -791,6 +848,8 @@ public partial class MainWindow : Window
     private void DisconnectFromDevice()
     {
         _batteryRefreshTimer.Stop();
+        _settingsWriteTimer.Stop();
+        _pendingSettingsWrite = null;
         try
         {
             if (_serialPort?.IsOpen == true)
