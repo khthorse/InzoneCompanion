@@ -982,7 +982,7 @@ public partial class MainWindow : Window
                 }
                 else previous = current;
             }
-            catch (TimeoutException) { }
+            catch (TimeoutException) { previous = -1; }
             catch (IOException) { break; }
             catch (InvalidOperationException) { break; }
         }
