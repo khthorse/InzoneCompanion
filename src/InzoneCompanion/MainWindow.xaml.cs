@@ -5,6 +5,7 @@ using System.IO.Ports;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
@@ -13,6 +14,10 @@ namespace InzoneCompanion;
 
 public partial class MainWindow : Window
 {
+    private const int WmDeviceChange = 0x0219;
+    private const int DbtDeviceArrival = 0x8000;
+    private const int DbtDeviceRemoveComplete = 0x8004;
+    private HwndSource? _windowSource;
     private SerialPort? _serialPort;
     private readonly ConcurrentQueue<byte[]> _controlEvents = new();
     private readonly AutoResetEvent _controlEventAvailable = new(false);
@@ -87,10 +92,16 @@ public partial class MainWindow : Window
         SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
         UpdateTrayIcon(null);
 
+        SourceInitialized += MainWindow_SourceInitialized;
         Closing += MainWindow_Closing;
         Closed += (_, _) =>
         {
             SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
+            if (_windowSource is not null)
+            {
+                _windowSource.RemoveHook(WindowProc);
+                _windowSource = null;
+            }
             DisconnectFromDevice();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
@@ -99,6 +110,34 @@ public partial class MainWindow : Window
         };
 
         RefreshPorts();
+    }
+
+    private void MainWindow_SourceInitialized(object? sender, EventArgs e)
+    {
+        _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+        _windowSource?.AddHook(WindowProc);
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == WmDeviceChange &&
+            (wParam.ToInt32() == DbtDeviceArrival || wParam.ToInt32() == DbtDeviceRemoveComplete))
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!IsLoaded)
+                    return;
+
+                RefreshPorts();
+                if (_serialPort?.IsOpen != true)
+                {
+                    ConnectionStatus.Text = "USB devices changed";
+                    ConnectionDetail.Text = "The serial-port list was refreshed. Select the Sony dongle if it is listed, then press Connect.";
+                }
+            }));
+        }
+
+        return IntPtr.Zero;
     }
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
