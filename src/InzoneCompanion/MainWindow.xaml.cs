@@ -215,7 +215,7 @@ public partial class MainWindow : Window
             !byte.TryParse(button.Tag?.ToString(), out var mode))
             return;
 
-        ApplySoundSettings(mode, _ambientLevel, _voiceFocus);
+        ApplySoundSettings(mode, (byte)AmbientLevelSlider.Value, VoiceFocusCheckBox.IsChecked == true);
     }
 
     private void AmbientLevelSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
