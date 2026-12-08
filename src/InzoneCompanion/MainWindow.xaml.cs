@@ -345,18 +345,18 @@ public partial class MainWindow : Window
                 1.1f);
 
             // Headband and padded earcups, drawn for legibility at small tray sizes.
-            graphics.DrawArc(headsetPen, 5, 0, 22, 20, 185, 170);
-            graphics.DrawArc(headsetAccentPen, 7, 1, 18, 17, 190, 160);
-            graphics.FillRectangle(earcupBrush, 3, 12, 7, 10);
-            graphics.FillRectangle(earcupBrush, 22, 12, 7, 10);
-            graphics.DrawRectangle(headsetAccentPen, 3, 12, 6, 9);
-            graphics.DrawRectangle(headsetAccentPen, 22, 12, 6, 9);
+            graphics.DrawArc(headsetPen, 6, 2, 20, 17, 185, 170);
+            graphics.DrawArc(headsetAccentPen, 8, 3, 16, 14, 190, 160);
+            graphics.FillRectangle(earcupBrush, 3, 13, 7, 8);
+            graphics.FillRectangle(earcupBrush, 22, 13, 7, 8);
+            graphics.DrawRectangle(headsetAccentPen, 3, 13, 6, 7);
+            graphics.DrawRectangle(headsetAccentPen, 22, 13, 6, 7);
 
             // A nearly full-width, thick proportional battery bar sits beneath the headset.
             const int barX = 0;
-            const int barY = 22;
+            const int barY = 23;
             const int barWidth = 32;
-            const int barHeight = 9;
+            const int barHeight = 8;
             graphics.FillRectangle(barBackground, barX, barY, barWidth, barHeight);
             if (percentage is byte value && value <= 100 && value > 0)
             {
