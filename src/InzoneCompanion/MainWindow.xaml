@@ -109,7 +109,7 @@
             </Border>
         </Grid>
 
-        <TextBlock Grid.Row="3" Text="EARLY DEVELOPMENT BUILD  •  SERIAL CONNECTION TEST ONLY"
+        <TextBlock Grid.Row="3" Text="EARLY DEVELOPMENT BUILD  •  READ-ONLY BATTERY QUERY"
                    Foreground="{StaticResource MutedTextBrush}" FontSize="10"
                    HorizontalAlignment="Center" Margin="0,18,0,0"/>
     </Grid>
