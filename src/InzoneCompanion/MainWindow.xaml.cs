@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.IO.Ports;
+using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
@@ -59,11 +60,13 @@ public partial class MainWindow : Window
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => ShowMainWindow();
+        SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
         UpdateTrayIcon(null);
 
         Closing += MainWindow_Closing;
         Closed += (_, _) =>
         {
+            SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
             DisconnectFromDevice();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
@@ -262,9 +265,17 @@ public partial class MainWindow : Window
         _trayIcon.ShowBalloonTip(5000);
     }
 
+    private void SystemEvents_UserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is UserPreferenceCategory.Color or UserPreferenceCategory.General)
+        {
+            Dispatcher.BeginInvoke(new Action(() => UpdateTrayIcon(_lastBatteryPercentage)));
+        }
+    }
+
     private void UpdateTrayIcon(byte? percentage)
     {
-        var icon = CreateBatteryIcon(percentage);
+        var icon = CreateBatteryIcon(percentage, IsWindowsUsingLightTheme());
         var previousIcon = _currentTrayIcon;
         _currentTrayIcon = icon;
         _trayIcon.Icon = icon;
@@ -278,7 +289,18 @@ public partial class MainWindow : Window
             : $"INZONE Companion — {state}";
     }
 
-    private static Drawing.Icon CreateBatteryIcon(byte? percentage)
+    private static bool IsWindowsUsingLightTheme()
+    {
+        // AppsUseLightTheme is 1 for light mode and 0 for dark mode.
+        var value = Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "AppsUseLightTheme",
+            1);
+
+        return value is int themeValue && themeValue != 0;
+    }
+
+    private static Drawing.Icon CreateBatteryIcon(byte? percentage, bool isLightTheme)
     {
         using var bitmap = new Drawing.Bitmap(32, 32);
         using (var graphics = Drawing.Graphics.FromImage(bitmap))
@@ -295,19 +317,32 @@ public partial class MainWindow : Window
                         ? Drawing.Color.FromArgb(245, 185, 55)
                         : Drawing.Color.FromArgb(125, 205, 75);
 
-            using var headsetPen = new Drawing.Pen(Drawing.Color.FromArgb(35, 48, 64), 4.2f)
+            // Reverse the headset's light/dark colours with the Windows app theme
+            // so the silhouette stays visible on either tray background.
+            var headsetColor = isLightTheme
+                ? Drawing.Color.FromArgb(35, 48, 64)
+                : Drawing.Color.FromArgb(235, 242, 248);
+            var earcupColor = isLightTheme
+                ? Drawing.Color.FromArgb(48, 65, 84)
+                : Drawing.Color.FromArgb(205, 218, 230);
+            var accentColor = Drawing.Color.FromArgb(45, 155, 195);
+            using var headsetPen = new Drawing.Pen(headsetColor, 4.2f)
             {
                 StartCap = Drawing.Drawing2D.LineCap.Round,
                 EndCap = Drawing.Drawing2D.LineCap.Round
             };
-            using var earcupBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(48, 65, 84));
-            using var headsetAccentPen = new Drawing.Pen(Drawing.Color.FromArgb(105, 195, 225), 1.2f);
+            using var earcupBrush = new Drawing.SolidBrush(earcupColor);
+            using var headsetAccentPen = new Drawing.Pen(accentColor, 1.2f);
             using var statusBrush = new Drawing.SolidBrush(statusColor);
             using var barBackground = new Drawing.SolidBrush(
                 percentage is null
                     ? Drawing.Color.FromArgb(175, 185, 198)
                     : Drawing.Color.FromArgb(45, 52, 62));
-            using var barOutline = new Drawing.Pen(Drawing.Color.FromArgb(225, 235, 242), 1.1f);
+            using var barOutline = new Drawing.Pen(
+                isLightTheme
+                    ? Drawing.Color.FromArgb(35, 48, 64)
+                    : Drawing.Color.FromArgb(225, 235, 242),
+                1.1f);
 
             // Headband and padded earcups, drawn for legibility at small tray sizes.
             graphics.DrawArc(headsetPen, 5, 0, 22, 20, 185, 170);
