@@ -139,11 +139,18 @@
                     <Separator Margin="0,22,0,18" Background="#343B46"/>
                     <TextBlock Text="Microphone" FontSize="16" FontWeight="SemiBold"/>
                     <CheckBox Content="Microphone muted" IsEnabled="False" Margin="0,14,0,10"/>
-                    <TextBlock Text="Sidetone" Foreground="{StaticResource MutedTextBrush}"/>
-                    <Slider Minimum="0" Maximum="10" Value="3" IsEnabled="False" Margin="0,8,0,12"/>
-                    <TextBlock Text="Hardware controls remain disabled until protocol messages are verified."
+                    <DockPanel Margin="0,8,0,2">
+                        <TextBlock Text="Sidetone" Foreground="{StaticResource MutedTextBrush}"/>
+                        <TextBlock x:Name="SidetoneValueText" Text="— / 10"
+                                   DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                    </DockPanel>
+                    <Slider x:Name="SidetoneSlider" Minimum="0" Maximum="10" Value="3"
+                            IsEnabled="False" Margin="0,8,0,12"
+                            ValueChanged="SidetoneSlider_ValueChanged"/>
+                    <TextBlock x:Name="SidetoneStatusText"
+                               Text="Connect to the headset to read sidetone."
                                TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
-                               FontSize="11" Margin="0,10,0,0"/>
+                               FontSize="11" Margin="0,4,0,0"/>
                 </StackPanel>
             </Border>
         </Grid>
