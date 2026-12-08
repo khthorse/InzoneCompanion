@@ -87,12 +87,40 @@
                                TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
                                FontSize="11" Margin="0,10,0,0"/>
                     <Separator Margin="0,18,0,18" Background="#343B46"/>
-                    <TextBlock Text="Audio balance" FontSize="19" FontWeight="SemiBold"/>
-                    <TextBlock Text="Game / Chat" Foreground="{StaticResource MutedTextBrush}" Margin="0,5,0,8"/>
-                    <Slider Minimum="0" Maximum="100" Value="50" IsEnabled="False"/>
-                    <TextBlock Text="Controls will unlock after the headset protocol is implemented."
+                    <TextBlock Text="Headphone volume" FontSize="19" FontWeight="SemiBold"/>
+                    <DockPanel Margin="0,8,0,2">
+                        <TextBlock Text="Volume" Foreground="{StaticResource MutedTextBrush}"/>
+                        <TextBlock x:Name="HeadphoneVolumeText" Text="— / 30"
+                                   DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                    </DockPanel>
+                    <Slider x:Name="HeadphoneVolumeSlider" Minimum="0" Maximum="30" Value="15"
+                            IsEnabled="False" ValueChanged="HeadphoneVolumeSlider_ValueChanged"/>
+                    <CheckBox x:Name="HeadphoneMuteCheckBox" Content="Headset muted"
+                              IsEnabled="False" Margin="0,8,0,8"/>
+                    <Button x:Name="ApplyHeadphoneVolumeButton" Content="Apply volume"
+                            Click="ApplyHeadphoneVolumeButton_Click" IsEnabled="False"
+                            HorizontalAlignment="Left" Padding="14,8"/>
+                    <Separator Margin="0,18,0,18" Background="#343B46"/>
+                    <TextBlock Text="Game / Chat balance" FontSize="19" FontWeight="SemiBold"/>
+                    <DockPanel Margin="0,8,0,2">
+                        <TextBlock Text="More game" Foreground="{StaticResource MutedTextBrush}"/>
+                        <TextBlock x:Name="GameChatBalanceText" Text="Balanced"
+                                   DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                    </DockPanel>
+                    <Slider x:Name="GameChatBalanceSlider" Minimum="0" Maximum="100" Value="50"
+                            IsEnabled="False" ValueChanged="GameChatBalanceSlider_ValueChanged"/>
+                    <DockPanel Margin="0,0,0,8">
+                        <TextBlock Text="Game" Foreground="{StaticResource MutedTextBrush}"/>
+                        <TextBlock Text="Chat" Foreground="{StaticResource MutedTextBrush}"
+                                   DockPanel.Dock="Right"/>
+                    </DockPanel>
+                    <Button x:Name="ApplyGameChatBalanceButton" Content="Apply balance"
+                            Click="ApplyGameChatBalanceButton_Click" IsEnabled="False"
+                            HorizontalAlignment="Left" Padding="14,8"/>
+                    <TextBlock x:Name="AudioControlsStatusText"
+                               Text="Connect to the headset to read audio settings."
                                TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
-                               FontSize="11" Margin="0,18,0,0"/>
+                               FontSize="11" Margin="0,10,0,0"/>
                 </StackPanel>
             </Border>
 
