@@ -1028,7 +1028,6 @@ public partial class MainWindow : Window
     }
 
     private static void ReadExactly(SerialPort port, byte[] buffer, int offset, int count)
-    {    private static void ReadExactly(SerialPort port, byte[] buffer, int offset, int count)
     {
         while (count > 0)
         {
