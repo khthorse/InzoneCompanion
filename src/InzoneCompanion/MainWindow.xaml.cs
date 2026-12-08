@@ -377,7 +377,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static (byte Mode, byte Level, bool VoiceFocus) ReadAmbientSettings(SerialPort port)
+    private (byte Mode, byte Level, bool VoiceFocus) ReadAmbientSettings(SerialPort port)
     {
         var payload = ExchangeControlPacket(port, 0x41, 0x01, Array.Empty<byte>(), 0x10);
         if (payload.Length != 4 || payload[0] > 2 || payload[1] is < 1 or > 20 || payload[3] > 1)
@@ -385,7 +385,7 @@ public partial class MainWindow : Window
         return (payload[0], payload[1], payload[3] == 1);
     }
 
-    private static (byte Mode, byte Level, bool VoiceFocus) WriteAmbientSettings(
+    private (byte Mode, byte Level, bool VoiceFocus) WriteAmbientSettings(
         SerialPort port, byte mode, byte level, bool voiceFocus)
     {
         if (mode > 2 || level is < 1 or > 20)
@@ -543,7 +543,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static byte ReadAutoPowerOff(SerialPort port)
+    private byte ReadAutoPowerOff(SerialPort port)
     {
         var payload = ExchangeControlPacket(port, 0x81, 0x01, Array.Empty<byte>(), 0x10);
         if (payload.Length != 1 || !IsSupportedAutoPowerOff(payload[0]))
@@ -551,7 +551,7 @@ public partial class MainWindow : Window
         return payload[0];
     }
 
-    private static byte WriteAutoPowerOff(SerialPort port, byte setting)
+    private byte WriteAutoPowerOff(SerialPort port, byte setting)
     {
         if (!IsSupportedAutoPowerOff(setting))
             throw new ArgumentOutOfRangeException(nameof(setting), "Unsupported auto power off value.");
@@ -666,7 +666,7 @@ public partial class MainWindow : Window
         _ => "More Chat"
     };
 
-    private static (bool Muted, byte Value, byte Percent) ReadHeadphoneVolume(SerialPort port)
+    private (bool Muted, byte Value, byte Percent) ReadHeadphoneVolume(SerialPort port)
     {
         var payload = ExchangeControlPacket(port, 0x21, 0x01, Array.Empty<byte>(), 0x10);
         if (payload.Length != 3 || payload[0] > 1 || payload[1] > 30)
@@ -674,7 +674,7 @@ public partial class MainWindow : Window
         return (payload[0] == 1, payload[1], payload[2]);
     }
 
-    private static (bool Muted, byte Value, byte Percent) WriteHeadphoneVolume(
+    private (bool Muted, byte Value, byte Percent) WriteHeadphoneVolume(
         SerialPort port, bool muted, byte value, byte percent)
     {
         if (value > 30)
@@ -686,7 +686,7 @@ public partial class MainWindow : Window
         return (payload[0] == 1, payload[1], payload[2]);
     }
 
-    private static (byte Value, byte Percent) ReadSidetone(SerialPort port)
+    private (byte Value, byte Percent) ReadSidetone(SerialPort port)
     {
         var payload = ExchangeControlPacket(port, 0x23, 0x01, Array.Empty<byte>(), 0x10);
         if (payload.Length != 2 || payload[0] > 10)
@@ -694,7 +694,7 @@ public partial class MainWindow : Window
         return (payload[0], payload[1]);
     }
 
-    private static (byte Value, byte Percent) WriteSidetone(SerialPort port, byte value, byte percent)
+    private (byte Value, byte Percent) WriteSidetone(SerialPort port, byte value, byte percent)
     {
         if (value > 10)
             throw new ArgumentOutOfRangeException(nameof(value));
@@ -704,7 +704,7 @@ public partial class MainWindow : Window
         return (payload[0], payload[1]);
     }
 
-    private static byte ReadGameChatBalance(SerialPort port)
+    private byte ReadGameChatBalance(SerialPort port)
     {
         var payload = ExchangeControlPacket(port, 0x22, 0x01, Array.Empty<byte>(), 0x10);
         if (payload.Length != 1 || payload[0] > 100)
@@ -712,7 +712,7 @@ public partial class MainWindow : Window
         return payload[0];
     }
 
-    private static byte WriteGameChatBalance(SerialPort port, byte value)
+    private byte WriteGameChatBalance(SerialPort port, byte value)
     {
         if (value > 100)
             throw new ArgumentOutOfRangeException(nameof(value));
