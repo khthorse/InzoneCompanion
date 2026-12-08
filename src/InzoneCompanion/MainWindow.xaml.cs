@@ -302,16 +302,26 @@ public partial class MainWindow : Window
             };
             using var earcupBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(225, 235, 242));
             using var statusBrush = new Drawing.SolidBrush(statusColor);
-            using var statusOutline = new Drawing.Pen(Drawing.Color.FromArgb(30, 34, 40), 1.5f);
+            using var barBackground = new Drawing.SolidBrush(Drawing.Color.FromArgb(70, 235, 242));
+            using var barOutline = new Drawing.Pen(Drawing.Color.FromArgb(225, 235, 242), 1.2f);
 
             // Headband and padded earcups, drawn for legibility at small tray sizes.
-            graphics.DrawArc(headsetPen, 5, 2, 22, 25, 185, 170);
-            graphics.FillRectangle(earcupBrush, 3, 15, 7, 12);
-            graphics.FillRectangle(earcupBrush, 22, 15, 7, 12);
+            graphics.DrawArc(headsetPen, 5, 2, 22, 22, 185, 170);
+            graphics.FillRectangle(earcupBrush, 3, 14, 7, 11);
+            graphics.FillRectangle(earcupBrush, 22, 14, 7, 11);
 
-            // Battery state dot: green, amber, red, or gray when unknown.
-            graphics.FillEllipse(statusBrush, 19, 20, 11, 11);
-            graphics.DrawEllipse(statusOutline, 19, 20, 11, 11);
+            // A proportional battery bar sits beneath the headset.
+            const int barX = 7;
+            const int barY = 27;
+            const int barWidth = 18;
+            const int barHeight = 4;
+            graphics.FillRectangle(barBackground, barX, barY, barWidth, barHeight);
+            if (percentage is byte value && value <= 100 && value > 0)
+            {
+                var fillWidth = Math.Max(1, (int)Math.Round(barWidth * value / 100.0));
+                graphics.FillRectangle(statusBrush, barX, barY, fillWidth, barHeight);
+            }
+            graphics.DrawRectangle(barOutline, barX, barY, barWidth, barHeight);
         }
 
         var handle = bitmap.GetHicon();
