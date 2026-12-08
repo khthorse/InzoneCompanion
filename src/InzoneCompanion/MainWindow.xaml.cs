@@ -414,21 +414,11 @@ public partial class MainWindow : Window
         port.DiscardInBuffer();
         port.Write(command, 0, command.Length);
 
-        for (var attempt = 0; attempt < 5; attempt++)
+        for (var attempt = 0; attempt < 20; attempt++)
         {
-            var prefix = new byte[3];
-            ReadExactly(port, prefix, 0, 3);
-            if (prefix[0] != 0x04 || prefix[1] != 0xFF || prefix[2] is < 9 or > 61)
-                throw new InvalidDataException("The dongle returned an unexpected packet header.");
-
-            var packet = new byte[3 + prefix[2]];
-            Buffer.BlockCopy(prefix, 0, packet, 0, 3);
-            ReadExactly(port, packet, 3, prefix[2]);
-            var checksum = packet.Skip(3).Take(packet.Length - 4).Sum(value => value) & 0xFF;
-            if (packet[^1] != (byte)checksum)
-                continue;
-
-            if (packet[3] == 0x00 && packet[4] == 0x96 && packet[5] == 0xC3 &&
+            var packet = ReadNextControlEvent(port);
+            if (packet.Length >= 12 &&
+                packet[3] == 0x00 && packet[4] == 0x96 && packet[5] == 0xC3 &&
                 packet[6] == 0x14 && packet[7] == eventId && packet[8] == expectedReplyType &&
                 packet[9] == (byte)(transactionId & 0xFF) && packet[10] == (byte)(transactionId >> 8))
                 return packet[11..^1];
@@ -994,7 +984,51 @@ public partial class MainWindow : Window
         return null;
     }
 
+    private static byte[] ReadNextControlEvent(SerialPort port)
+    {
+        // Serial is a byte stream: notifications and replies can arrive between
+        // commands. Resynchronise on the event marker instead of assuming the
+        // next three bytes always begin a packet.
+        var previous = 0;
+        for (var scanned = 0; scanned < 256; scanned++)
+        {
+            var currentBuffer = new byte[1];
+            ReadExactly(port, currentBuffer, 0, 1);
+            var current = currentBuffer[0];
+
+            if (previous == 0x04 && current == 0xFF)
+            {
+                var lengthBuffer = new byte[1];
+                ReadExactly(port, lengthBuffer, 0, 1);
+                var eventLength = lengthBuffer[0];
+                if (eventLength is < 9 or > 61)
+                {
+                    previous = 0;
+                    continue;
+                }
+
+                var packet = new byte[3 + eventLength];
+                packet[0] = 0x04;
+                packet[1] = 0xFF;
+                packet[2] = eventLength;
+                ReadExactly(port, packet, 3, eventLength);
+
+                var checksum = packet.Skip(3).Take(packet.Length - 4).Sum(value => value) & 0xFF;
+                if (packet[^1] == (byte)checksum)
+                    return packet;
+
+                previous = 0;
+                continue;
+            }
+
+            previous = current;
+        }
+
+        throw new InvalidDataException("Could not find a valid headset event packet in the serial data.");
+    }
+
     private static void ReadExactly(SerialPort port, byte[] buffer, int offset, int count)
+    {    private static void ReadExactly(SerialPort port, byte[] buffer, int offset, int count)
     {
         while (count > 0)
         {
