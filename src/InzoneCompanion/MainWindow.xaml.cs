@@ -981,7 +981,7 @@ public partial class MainWindow : Window
                 else previous = current;
             }
             catch (TimeoutException) { previous = -1; }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or ObjectDisposedException)
             {
                 Dispatcher.BeginInvoke(new Action(() => HandleDongleDisconnected(ex)));
                 break;
