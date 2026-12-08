@@ -306,15 +306,15 @@ public partial class MainWindow : Window
             using var barOutline = new Drawing.Pen(Drawing.Color.FromArgb(225, 235, 242), 1.1f);
 
             // Headband and padded earcups, drawn for legibility at small tray sizes.
-            graphics.DrawArc(headsetPen, 5, 2, 22, 22, 185, 170);
-            graphics.FillRectangle(earcupBrush, 3, 14, 7, 11);
-            graphics.FillRectangle(earcupBrush, 22, 14, 7, 11);
+            graphics.DrawArc(headsetPen, 5, 1, 22, 21, 185, 170);
+            graphics.FillRectangle(earcupBrush, 3, 13, 7, 10);
+            graphics.FillRectangle(earcupBrush, 22, 13, 7, 10);
 
-            // A proportional battery bar sits beneath the headset.
-            const int barX = 4;
-            const int barY = 25;
-            const int barWidth = 24;
-            const int barHeight = 6;
+            // A wider, thicker proportional battery bar sits beneath the headset.
+            const int barX = 2;
+            const int barY = 24;
+            const int barWidth = 28;
+            const int barHeight = 8;
             graphics.FillRectangle(barBackground, barX, barY, barWidth, barHeight);
             if (percentage is byte value && value <= 100 && value > 0)
             {
