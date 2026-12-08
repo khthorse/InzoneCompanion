@@ -103,6 +103,7 @@
                                    DockPanel.Dock="Right" FontWeight="SemiBold"/>
                     </DockPanel>
                     <Slider x:Name="GameChatBalanceSlider" Minimum="0" Maximum="100" Value="50"
+                            TickFrequency="10" IsSnapToTickEnabled="True"
                             IsEnabled="False" ValueChanged="GameChatBalanceSlider_ValueChanged"/>
                     <DockPanel Margin="0,0,0,8">
                         <TextBlock Text="Game" Foreground="{StaticResource MutedTextBrush}"/>
