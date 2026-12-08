@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     private byte _gameChatBalance = 50;
     private byte _sidetoneVolume;
     private byte _sidetonePercent = 0xFF;
+    private byte _autoPowerOffSetting;
 
     public MainWindow()
     {
@@ -253,6 +254,19 @@ public partial class MainWindow : Window
                 audioReadErrors.Add($"Sidetone: {ex.Message}");
                 SetSidetoneControlsEnabled(false);
                 SidetoneStatusText.Text = ex.Message;
+            }
+
+            try
+            {
+                _autoPowerOffSetting = ReadAutoPowerOff(_serialPort);
+                UpdateAutoPowerOffControls();
+                SetAutoPowerOffControlsEnabled(true);
+                AutoPowerOffStatusText.Text = "Auto power off setting read from the INZONE H9.";
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            {
+                SetAutoPowerOffControlsEnabled(false);
+                AutoPowerOffStatusText.Text = ex.Message;
             }
 
             AudioControlsStatusText.Text = audioReadErrors.Count == 0
@@ -485,6 +499,78 @@ public partial class MainWindow : Window
             SidetoneStatusText.Text = $"Sidetone change was not confirmed: {ex.Message}";
         }
     }
+
+    private void AutoPowerOffSelector_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingControls || _serialPort?.IsOpen != true ||
+            AutoPowerOffSelector.SelectedItem is not System.Windows.Controls.ComboBoxItem item ||
+            item.Tag is not string tag)
+            return;
+
+        if (!byte.TryParse(tag, System.Globalization.NumberStyles.HexNumber, null, out var setting))
+            return;
+
+        QueueSettingsWrite(() => WriteCurrentAutoPowerOff(setting));
+    }
+
+    private void WriteCurrentAutoPowerOff(byte setting)
+    {
+        if (_serialPort?.IsOpen != true)
+            return;
+
+        try
+        {
+            _autoPowerOffSetting = WriteAutoPowerOff(_serialPort, setting);
+            UpdateAutoPowerOffControls();
+            AutoPowerOffStatusText.Text = "Auto power off change confirmed by the headset.";
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        {
+            AutoPowerOffStatusText.Text = $"Auto power off change was not confirmed: {ex.Message}";
+        }
+    }
+
+    private void SetAutoPowerOffControlsEnabled(bool enabled)
+    {
+        AutoPowerOffSelector.IsEnabled = enabled;
+    }
+
+    private void UpdateAutoPowerOffControls()
+    {
+        _isUpdatingControls = true;
+        try
+        {
+            var tag = _autoPowerOffSetting.ToString("X2");
+            AutoPowerOffSelector.SelectedItem = AutoPowerOffSelector.Items
+                .OfType<System.Windows.Controls.ComboBoxItem>()
+                .FirstOrDefault(item => item.Tag?.ToString() == tag);
+        }
+        finally
+        {
+            _isUpdatingControls = false;
+        }
+    }
+
+    private static byte ReadAutoPowerOff(SerialPort port)
+    {
+        var payload = ExchangeControlPacket(port, 0x81, 0x01, Array.Empty<byte>(), 0x10);
+        if (payload.Length != 1 || !IsSupportedAutoPowerOff(payload[0]))
+            throw new InvalidDataException("The headset returned an unsupported auto power off value.");
+        return payload[0];
+    }
+
+    private static byte WriteAutoPowerOff(SerialPort port, byte setting)
+    {
+        if (!IsSupportedAutoPowerOff(setting))
+            throw new ArgumentOutOfRangeException(nameof(setting), "Unsupported auto power off value.");
+        var payload = ExchangeControlPacket(port, 0x81, 0x02, new[] { setting }, 0x20);
+        if (payload.Length != 1 || !IsSupportedAutoPowerOff(payload[0]))
+            throw new InvalidDataException("The headset returned an invalid auto power off confirmation.");
+        return payload[0];
+    }
+
+    private static bool IsSupportedAutoPowerOff(byte setting) =>
+        setting is 0x00 or 0x05 or 0x0F or 0x1E or 0x3C or 0xB4;
 
     private void GameChatBalanceSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -946,8 +1032,10 @@ public partial class MainWindow : Window
         SetHeadphoneVolumeControlsEnabled(false);
         SetGameChatBalanceControlsEnabled(false);
         SetSidetoneControlsEnabled(false);
+        SetAutoPowerOffControlsEnabled(false);
         AmbientStatusText.Text = "Connect to the headset to read sound settings.";
         SidetoneStatusText.Text = "Connect to the headset to read sidetone.";
+        AutoPowerOffStatusText.Text = "Connect to the headset to read auto power off.";
         AudioControlsStatusText.Text = "Connect to the headset to read audio settings.";
 
         if (IsLoaded)
