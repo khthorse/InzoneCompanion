@@ -1,7 +1,11 @@
+using System.ComponentModel;
 using System.IO;
 using System.IO.Ports;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
+using Drawing = System.Drawing;
+using Forms = System.Windows.Forms;
 
 namespace InzoneCompanion;
 
@@ -10,17 +14,71 @@ public partial class MainWindow : Window
     private SerialPort? _serialPort;
     private ushort _transactionId;
     private readonly DispatcherTimer _batteryRefreshTimer;
+    private readonly Forms.NotifyIcon _trayIcon;
+    private readonly Forms.ContextMenuStrip _trayMenu;
+    private Drawing.Icon? _currentTrayIcon;
+    private byte? _lastBatteryPercentage;
+    private int _lastWarningLevel;
+    private bool _allowExit;
 
     public MainWindow()
     {
         InitializeComponent();
+
         _batteryRefreshTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromSeconds(30)
         };
         _batteryRefreshTimer.Tick += BatteryRefreshTimer_Tick;
+
+        _trayMenu = new Forms.ContextMenuStrip();
+        _trayMenu.Items.Add("Open INZONE Companion", null, (_, _) => ShowMainWindow());
+        _trayMenu.Items.Add(new Forms.ToolStripSeparator());
+        _trayMenu.Items.Add("Exit", null, (_, _) => ExitApplication());
+
+        _trayIcon = new Forms.NotifyIcon
+        {
+            Text = "INZONE Companion — battery unknown",
+            ContextMenuStrip = _trayMenu,
+            Visible = true
+        };
+        _trayIcon.DoubleClick += (_, _) => ShowMainWindow();
+        UpdateTrayIcon(null);
+
+        Closing += MainWindow_Closing;
+        Closed += (_, _) =>
+        {
+            DisconnectFromDevice();
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayMenu.Dispose();
+            _currentTrayIcon?.Dispose();
+        };
+
         RefreshPorts();
-        Closed += (_, _) => DisconnectFromDevice();
+    }
+
+    private void MainWindow_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_allowExit)
+            return;
+
+        e.Cancel = true;
+        Hide();
+    }
+
+    private void ShowMainWindow()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void ExitApplication()
+    {
+        _allowExit = true;
+        Close();
     }
 
     private void RefreshPorts_Click(object sender, RoutedEventArgs e) => RefreshPorts();
@@ -66,6 +124,7 @@ public partial class MainWindow : Window
                 if (battery is byte percent)
                 {
                     BatteryText.Text = percent <= 100 ? $"{percent}%" : "Not reported";
+                    SetBatteryState(percent <= 100 ? percent : null);
                     ConnectionStatus.Text = "Headset responding";
                     ConnectionDetail.Text = percent <= 100
                         ? "Battery reading received and validated from the headset."
@@ -74,6 +133,7 @@ public partial class MainWindow : Window
                 else
                 {
                     BatteryText.Text = "—";
+                    SetBatteryState(null);
                     ConnectionStatus.Text = "Serial link open";
                     ConnectionDetail.Text = "No matching battery reply was received. Check that the H9 is powered on and connected to the dongle.";
                 }
@@ -81,12 +141,14 @@ public partial class MainWindow : Window
             catch (TimeoutException)
             {
                 BatteryText.Text = "—";
+                SetBatteryState(null);
                 ConnectionStatus.Text = "Serial link open";
                 ConnectionDetail.Text = "Battery query timed out. The serial port is open, but the headset did not return a battery reply.";
             }
             catch (InvalidDataException ex)
             {
                 BatteryText.Text = "—";
+                SetBatteryState(null);
                 ConnectionStatus.Text = "Serial link open";
                 ConnectionDetail.Text = ex.Message;
             }
@@ -100,6 +162,7 @@ public partial class MainWindow : Window
             ConnectionStatus.Text = "Connection failed";
             ConnectionDetail.Text = ex.Message;
             ConnectButton.Content = "Connect";
+            SetBatteryState(null);
         }
     }
 
@@ -117,6 +180,7 @@ public partial class MainWindow : Window
             if (battery is byte percent)
             {
                 BatteryText.Text = percent <= 100 ? $"{percent}%" : "Not reported";
+                SetBatteryState(percent <= 100 ? percent : null);
                 ConnectionStatus.Text = "Headset responding";
                 ConnectionDetail.Text = percent <= 100
                     ? $"Battery updated at {DateTime.Now:HH:mm:ss}. Next update in 30 seconds."
@@ -145,6 +209,98 @@ public partial class MainWindow : Window
             ConnectionDetail.Text = ex.Message;
         }
     }
+
+    private void SetBatteryState(byte? percentage)
+    {
+        _lastBatteryPercentage = percentage;
+        UpdateTrayIcon(percentage);
+
+        if (percentage is null)
+        {
+            _lastWarningLevel = 0;
+            return;
+        }
+
+        var warningLevel = percentage <= 10 ? 2 : percentage <= 20 ? 1 : 0;
+        if (warningLevel == 0)
+        {
+            _lastWarningLevel = 0;
+            return;
+        }
+
+        if (warningLevel <= _lastWarningLevel)
+            return;
+
+        _lastWarningLevel = warningLevel;
+        var title = warningLevel == 2 ? "Headset battery critical" : "Headset battery low";
+        var message = warningLevel == 2
+            ? $"Your INZONE H9 battery is at {percentage}%. Please charge the headset soon."
+            : $"Your INZONE H9 battery is at {percentage}%. Consider charging it soon.";
+
+        _trayIcon.BalloonTipTitle = title;
+        _trayIcon.BalloonTipText = message;
+        _trayIcon.BalloonTipIcon = Forms.ToolTipIcon.Warning;
+        _trayIcon.ShowBalloonTip(5000);
+    }
+
+    private void UpdateTrayIcon(byte? percentage)
+    {
+        var icon = CreateBatteryIcon(percentage);
+        var previousIcon = _currentTrayIcon;
+        _currentTrayIcon = icon;
+        _trayIcon.Icon = icon;
+        previousIcon?.Dispose();
+
+        var state = percentage is null
+            ? "battery unknown"
+            : $"{percentage.Value}% battery";
+        _trayIcon.Text = $"INZONE Companion — {state}";
+    }
+
+    private static Drawing.Icon CreateBatteryIcon(byte? percentage)
+    {
+        using var bitmap = new Drawing.Bitmap(32, 32);
+        using (var graphics = Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(Drawing.Color.Transparent);
+            graphics.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            var fillColor = percentage is null
+                ? Drawing.Color.Gray
+                : percentage <= 10
+                    ? Drawing.Color.FromArgb(235, 65, 65)
+                    : percentage <= 20
+                        ? Drawing.Color.FromArgb(245, 185, 55)
+                        : Drawing.Color.FromArgb(125, 205, 75);
+
+            using var outline = new Drawing.Pen(Drawing.Color.White, 2);
+            using var fill = new Drawing.SolidBrush(fillColor);
+            using var empty = new Drawing.SolidBrush(Drawing.Color.FromArgb(65, 255, 255, 255));
+
+            graphics.FillRectangle(empty, 4, 8, 23, 16);
+            if (percentage is byte value && value <= 100 && value > 0)
+            {
+                var fillWidth = Math.Max(1, (int)Math.Round(19 * value / 100.0));
+                graphics.FillRectangle(fill, 6, 10, fillWidth, 12);
+            }
+
+            graphics.DrawRectangle(outline, 4, 8, 23, 16);
+            graphics.FillRectangle(outline.Brush, 27, 13, 3, 6);
+        }
+
+        var handle = bitmap.GetHicon();
+        try
+        {
+            return (Drawing.Icon)Drawing.Icon.FromHandle(handle).Clone();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr handle);
 
     private byte? ReadBatteryPercentage(SerialPort port)
     {
@@ -231,6 +387,8 @@ public partial class MainWindow : Window
             _serialPort?.Dispose();
             _serialPort = null;
         }
+
+        SetBatteryState(null);
 
         if (IsLoaded)
         {
