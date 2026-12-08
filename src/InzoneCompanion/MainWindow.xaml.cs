@@ -415,12 +415,6 @@ public partial class MainWindow : Window
             QueueSettingsWrite(WriteCurrentHeadphoneVolume);
     }
 
-    private void HeadphoneMuteCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!_isUpdatingControls && _serialPort?.IsOpen == true)
-            QueueSettingsWrite(WriteCurrentHeadphoneVolume);
-    }
-
     private void WriteCurrentHeadphoneVolume()
     {
         if (_serialPort?.IsOpen != true)
@@ -430,7 +424,7 @@ public partial class MainWindow : Window
         {
             var result = WriteHeadphoneVolume(
                 _serialPort,
-                HeadphoneMuteCheckBox.IsChecked == true,
+                _headphoneMuted,
                 (byte)HeadphoneVolumeSlider.Value,
                 _headphoneVolumePercent);
             _headphoneMuted = result.Muted;
@@ -484,7 +478,6 @@ public partial class MainWindow : Window
     private void SetHeadphoneVolumeControlsEnabled(bool enabled)
     {
         HeadphoneVolumeSlider.IsEnabled = enabled;
-        HeadphoneMuteCheckBox.IsEnabled = enabled;
     }
 
     private void SetGameChatBalanceControlsEnabled(bool enabled)
@@ -499,7 +492,6 @@ public partial class MainWindow : Window
         {
             HeadphoneVolumeSlider.Value = _headphoneVolume;
             HeadphoneVolumeText.Text = $"{_headphoneVolume} / 30";
-            HeadphoneMuteCheckBox.IsChecked = _headphoneMuted;
         }
         finally
         {
