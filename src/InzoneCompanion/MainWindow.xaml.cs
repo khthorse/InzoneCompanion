@@ -314,10 +314,10 @@ public partial class MainWindow : Window
             graphics.FillRectangle(earcupBrush, 22, 12, 7, 10);
 
             // A nearly full-width, thick proportional battery bar sits beneath the headset.
-            const int barX = 1;
+            const int barX = 0;
             const int barY = 22;
-            const int barWidth = 30;
-            const int barHeight = 10;
+            const int barWidth = 32;
+            const int barHeight = 9;
             graphics.FillRectangle(barBackground, barX, barY, barWidth, barHeight);
             if (percentage is byte value && value <= 100 && value > 0)
             {
