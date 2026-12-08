@@ -567,15 +567,15 @@ public partial class MainWindow : Window
         if (GameChatBalanceText is null)
             return;
 
-        var value = (int)GameChatBalanceSlider.Value;
-        GameChatBalanceText.Text = value switch
+        var value = (int)(Math.Round(GameChatBalanceSlider.Value / 10.0) * 10);
+        if (GameChatBalanceSlider.Value != value)
         {
-            0 => "All Game",
-            50 => "Balanced",
-            100 => "All Chat",
-            _ when value < 50 => $"Game +{(50 - value) / 10.0:0.0}",
-            _ => $"Chat +{(value - 50) / 10.0:0.0}"
-        };
+            _isUpdatingControls = true;
+            GameChatBalanceSlider.Value = value;
+            _isUpdatingControls = false;
+        }
+
+        GameChatBalanceText.Text = FormatGameChatBalance((byte)value);
 
         if (!_isUpdatingControls && _serialPort?.IsOpen == true)
             QueueSettingsWrite(WriteCurrentGameChatBalance);
@@ -652,16 +652,17 @@ public partial class MainWindow : Window
         {
             _isUpdatingControls = false;
         }
-        var value = (int)_gameChatBalance;
-        GameChatBalanceText.Text = value switch
-        {
-            0 => "All Game",
-            50 => "Balanced",
-            100 => "All Chat",
-            _ when value < 50 => $"Game +{(50 - value) / 10.0:0.0}",
-            _ => $"Chat +{(value - 50) / 10.0:0.0}"
-        };
+        GameChatBalanceText.Text = FormatGameChatBalance(_gameChatBalance);
     }
+
+    private static string FormatGameChatBalance(byte value) => value switch
+    {
+        0 => "All Game",
+        50 => "Balanced",
+        100 => "All Chat",
+        _ when value < 50 => "More Game",
+        _ => "More Chat"
+    };
 
     private static (bool Muted, byte Value, byte Percent) ReadHeadphoneVolume(SerialPort port)
     {
