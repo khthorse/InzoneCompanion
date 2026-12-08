@@ -212,7 +212,7 @@ public partial class MainWindow : Window
                 AmbientStatusText.Text = "The headset did not return its sound settings. Battery monitoring remains available.";
                 SetSoundControlsEnabled(false);
             }
-            catch (Exception ex) when (ex is InvalidDataException or IOException)
+            catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
             {
                 AmbientStatusText.Text = ex.Message;
                 SetSoundControlsEnabled(false);
@@ -228,7 +228,7 @@ public partial class MainWindow : Window
                 UpdateHeadphoneVolumeControls();
                 SetHeadphoneVolumeControlsEnabled(true);
             }
-            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
             {
                 audioReadErrors.Add($"Headphone volume: {ex.Message}");
                 SetHeadphoneVolumeControlsEnabled(false);
@@ -240,7 +240,7 @@ public partial class MainWindow : Window
                 UpdateGameChatBalanceControls();
                 SetGameChatBalanceControlsEnabled(true);
             }
-            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
             {
                 audioReadErrors.Add($"Game/Chat balance: {ex.Message}");
                 SetGameChatBalanceControlsEnabled(false);
@@ -255,7 +255,7 @@ public partial class MainWindow : Window
                 SetSidetoneControlsEnabled(true);
                 SidetoneStatusText.Text = "Sidetone read from the INZONE H9.";
             }
-            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
             {
                 audioReadErrors.Add($"Sidetone: {ex.Message}");
                 SetSidetoneControlsEnabled(false);
@@ -269,7 +269,7 @@ public partial class MainWindow : Window
                 SetAutoPowerOffControlsEnabled(true);
                 AutoPowerOffStatusText.Text = "Auto power off setting read from the INZONE H9.";
             }
-            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+            catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
             {
                 SetAutoPowerOffControlsEnabled(false);
                 AutoPowerOffStatusText.Text = ex.Message;
@@ -340,7 +340,7 @@ public partial class MainWindow : Window
             UpdateSoundControls();
             AmbientStatusText.Text = "Headset confirmed the new sound settings.";
         }
-        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             AmbientStatusText.Text = $"Could not confirm the change: {ex.Message}";
         }
@@ -457,7 +457,7 @@ public partial class MainWindow : Window
             UpdateHeadphoneVolumeControls();
             AudioControlsStatusText.Text = "Headphone volume change confirmed by the headset.";
         }
-        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             AudioControlsStatusText.Text = $"Headphone volume was not confirmed: {ex.Message}";
         }
@@ -486,7 +486,7 @@ public partial class MainWindow : Window
             UpdateSidetoneControls();
             SidetoneStatusText.Text = "Sidetone change confirmed by the headset.";
         }
-        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             SidetoneStatusText.Text = $"Sidetone change was not confirmed: {ex.Message}";
         }
@@ -516,7 +516,7 @@ public partial class MainWindow : Window
             UpdateAutoPowerOffControls();
             AutoPowerOffStatusText.Text = "Auto power off change confirmed by the headset.";
         }
-        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             AutoPowerOffStatusText.Text = $"Auto power off change was not confirmed: {ex.Message}";
         }
@@ -594,7 +594,7 @@ public partial class MainWindow : Window
             UpdateGameChatBalanceControls();
             AudioControlsStatusText.Text = "Game/Chat balance change confirmed by the headset.";
         }
-        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException)
+        catch (Exception ex) when (ex is TimeoutException or InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             AudioControlsStatusText.Text = $"Game/Chat balance was not confirmed: {ex.Message}";
         }
@@ -773,11 +773,9 @@ public partial class MainWindow : Window
             ConnectionStatus.Text = "Serial link open";
             ConnectionDetail.Text = $"{ex.Message} The app will try again in 30 seconds.";
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            _batteryRefreshTimer.Stop();
-            ConnectionStatus.Text = "Device communication error";
-            ConnectionDetail.Text = ex.Message;
+            HandleDongleDisconnected(ex);
         }
     }
 
@@ -983,8 +981,11 @@ public partial class MainWindow : Window
                 else previous = current;
             }
             catch (TimeoutException) { previous = -1; }
-            catch (IOException) { break; }
-            catch (InvalidOperationException) { break; }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                Dispatcher.BeginInvoke(new Action(() => HandleDongleDisconnected(ex)));
+                break;
+            }
         }
     }
 
@@ -1017,6 +1018,16 @@ public partial class MainWindow : Window
                 SetBatteryState(payload[1]);
                 break;
         }
+    }
+
+    private void HandleDongleDisconnected(Exception error)
+    {
+        if (_serialPort is null)
+            return;
+
+        DisconnectFromDevice();
+        ConnectionStatus.Text = "Dongle disconnected";
+        ConnectionDetail.Text = $"The USB dongle connection was lost. Plug it back in, refresh the port list, and reconnect. ({error.Message})";
     }
 
     private void DisconnectFromDevice()
